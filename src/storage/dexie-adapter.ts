@@ -1,0 +1,75 @@
+import Dexie from 'dexie';
+import type { Table } from 'dexie';
+import { VaultExistsError } from './errors';
+import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from './types';
+
+class VaultDb extends Dexie {
+  declare meta: Table<VaultMeta, string>;
+  declare records: Table<EncryptedRecord, [string, string]>;
+
+  constructor(name: string) {
+    super(name);
+    // Una sola tabla `records`: agregar colecciones no requiere migrar el schema.
+    this.version(1).stores({ meta: 'id', records: '[store+id], store' });
+  }
+}
+
+export class DexieAdapter implements StorageAdapter {
+  private readonly db: VaultDb;
+
+  constructor(dbName = 'billetera') {
+    this.db = new VaultDb(dbName);
+  }
+
+  getMeta(): Promise<VaultMeta | undefined> {
+    return this.db.meta.get('vault');
+  }
+
+  async initMeta(meta: VaultMeta): Promise<void> {
+    try {
+      await this.db.meta.add(meta);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'ConstraintError') {
+        throw new VaultExistsError();
+      }
+      throw error;
+    }
+  }
+
+  countRecords(): Promise<number> {
+    return this.db.records.count();
+  }
+
+  get(store: string, id: string): Promise<EncryptedRecord | undefined> {
+    return this.db.records.get([store, id]);
+  }
+
+  getAll(store: string): Promise<EncryptedRecord[]> {
+    return this.db.records.where('store').equals(store).toArray();
+  }
+
+  put(record: EncryptedRecord): Promise<void> {
+    return this.transaction([{ type: 'put', record }]);
+  }
+
+  delete(store: string, id: string): Promise<void> {
+    return this.transaction([{ type: 'delete', store, id }]);
+  }
+
+  /** Dentro solo se esperan operaciones de Dexie: nada de Web Crypto. */
+  transaction(ops: readonly WriteOp[]): Promise<void> {
+    return this.db.transaction('rw', this.db.records, async () => {
+      for (const op of ops) {
+        if (op.type === 'put') {
+          await this.db.records.put(op.record);
+        } else {
+          await this.db.records.delete([op.store, op.id]);
+        }
+      }
+    });
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

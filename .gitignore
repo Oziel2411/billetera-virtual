@@ -1,0 +1,14 @@
+node_modules
+dist
+dev-dist
+coverage
+.vitest
+*.local
+.env.*.local
+
+# Original local; la copia versionada es docs/PLAN.md
+plan-desarrollo.md
+
+# Datos personales: el repo va a ser publico
+HANDOFF.md
+prompt-claude-code.md

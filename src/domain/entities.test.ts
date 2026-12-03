@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest';
+import {
+  InvalidEntityError,
+  ValidationError,
+  monthOf,
+  archiveAccount,
+  archiveCategory,
+  assertCanDeleteAccount,
+  assertCanDeleteCategory,
+  createAccount,
+  createCategory,
+  createTransaction,
+  parseAccount,
+  parseCategory,
+  parseLocalDate,
+  parseTransaction,
+  renameAccount,
+  renameCategory,
+  transactionsOfMonth,
+  updateTransaction,
+} from './index';
+import type { Account, Category, Transaction, TransactionInput, ValidationCode } from './index';
+
+const A1 = '11111111-1111-4111-8111-111111111111';
+const A2 = '22222222-2222-4222-8222-222222222222';
+const C1 = '33333333-3333-4333-8333-333333333333';
+const C2 = '44444444-4444-4444-8444-444444444444';
+const T1 = '55555555-5555-4555-8555-555555555555';
+
+const cash: Account = { id: A1, name: 'Efectivo', type: 'cash', currency: 'ARS', archived: false };
+const dollars: Account = { id: A2, name: 'Dólares', type: 'cash', currency: 'USD', archived: false };
+const food: Category = { id: C1, name: 'Comida', icon: '🍔', kind: 'expense', archived: false };
+const pay: Category = { id: C2, name: 'Sueldo', icon: '💼', kind: 'income', archived: false };
+const ctx = { accounts: [cash, dollars], categories: [food, pay] };
+
+const input: TransactionInput = {
+  date: '2026-11-30',
+  amountMinor: 150000,
+  currency: 'ARS',
+  categoryId: C1,
+  accountId: A1,
+  note: '  almuerzo  ',
+};
+
+function codeOf(fn: () => unknown): ValidationCode | undefined {
+  try {
+    fn();
+  } catch (error) {
+    if (error instanceof ValidationError) return error.code;
+    throw error;
+  }
+  return undefined;
+}
+
+describe('parsers', () => {
+  it('parseAccount válido y preserva claves desconocidas', () => {
+    const parsed = parseAccount({ ...cash, futuro: { x: 1 } });
+    expect(parsed).toStrictEqual({ ...cash, futuro: { x: 1 } });
+  });
+
+  it('parseCategory y parseTransaction preservan claves desconocidas', () => {
+    expect(parseCategory({ ...food, extra: 7 })).toStrictEqual({ ...food, extra: 7 });
+    const tx = createTransaction(T1, input, ctx);
+    const raw = { ...tx, installmentPlanId: 'x', source: { ...tx.source, cardId: 'y' } };
+    expect(parseTransaction(raw)).toStrictEqual(raw);
+  });
+
+  it('campo faltante, tipo incorrecto o valor desconocido -> InvalidEntityError', () => {
+    expect(() => parseAccount(null)).toThrow(InvalidEntityError);
+    expect(() => parseAccount('x')).toThrow(InvalidEntityError);
+    expect(() => parseAccount({ ...cash, name: undefined })).toThrow(InvalidEntityError);
+    expect(() => parseAccount({ ...cash, archived: 'no' })).toThrow(InvalidEntityError);
+    expect(() => parseAccount({ ...cash, currency: 'EUR' })).toThrow(InvalidEntityError);
+    expect(() => parseAccount({ ...cash, type: 'crypto' })).toThrow(InvalidEntityError);
+    expect(() => parseCategory({ ...food, kind: 'otro' })).toThrow(InvalidEntityError);
+    const tx = createTransaction(T1, input, ctx);
+    expect(() => parseTransaction({ ...tx, amountMinor: 1.5 })).toThrow(InvalidEntityError);
+    expect(() => parseTransaction({ ...tx, amountMinor: 0 })).toThrow(InvalidEntityError);
+    expect(() => parseTransaction({ ...tx, date: '2026-02-30' })).toThrow(InvalidEntityError);
+    expect(() => parseTransaction({ ...tx, source: null })).toThrow(InvalidEntityError);
+    expect(() => parseTransaction({ ...tx, source: { kind: 'card', accountId: A1 } })).toThrow(
+      InvalidEntityError,
+    );
+    expect(() => parseTransaction({ ...tx, currency: 'EUR' })).toThrow(InvalidEntityError);
+  });
+
+  it('el error es tipado y no incluye el dato', () => {
+    try {
+      parseAccount({ ...cash, name: 5 });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(InvalidEntityError);
+      if (error instanceof InvalidEntityError) {
+        expect(error.entity).toBe('account');
+        expect(error.field).toBe('name');
+      }
+    }
+  });
+});
+
+describe('cuentas y categorías', () => {
+  it('normaliza nombres y valida', () => {
+    expect(createAccount(A1, { name: '  Café  ', type: 'cash', currency: 'ARS' }, []).name).toBe('Café');
+    expect(codeOf(() => createAccount(A1, { name: '   ', type: 'cash', currency: 'ARS' }, []))).toBe('name-required');
+    expect(codeOf(() => createAccount(A1, { name: 'x'.repeat(41), type: 'cash', currency: 'ARS' }, []))).toBe('name-too-long');
+    expect(createAccount(A1, { name: '🧉'.repeat(40), type: 'cash', currency: 'ARS' }, []).name).toHaveLength(80);
+  });
+
+  it('nombres únicos entre no archivados (sin distinguir mayúsculas)', () => {
+    expect(codeOf(() => createAccount(A2, { name: 'EFECTIVO', type: 'bank', currency: 'ARS' }, [cash]))).toBe('duplicate-name');
+    const archived = archiveAccount(cash);
+    expect(archived.archived).toBe(true);
+    expect(createAccount(A2, { name: 'Efectivo', type: 'bank', currency: 'ARS' }, [archived]).name).toBe('Efectivo');
+    expect(codeOf(() => renameAccount(dollars, 'efectivo', [cash, dollars]))).toBe('duplicate-name');
+    expect(renameAccount(cash, 'Efectivo', [cash]).name).toBe('Efectivo');
+  });
+
+  it('categorías: único por nombre + kind; ícono validado; rename preserva kind', () => {
+    const same = { name: 'comida', icon: '🍔', kind: 'expense' } as const;
+    expect(codeOf(() => createCategory(C2, same, [food]))).toBe('duplicate-name');
+    expect(createCategory(C2, { ...same, kind: 'income' }, [food]).kind).toBe('income');
+    expect(codeOf(() => createCategory(C2, { ...same, icon: '' }, []))).toBe('invalid-icon');
+    expect(codeOf(() => createCategory(C2, { ...same, icon: 'x'.repeat(17) }, []))).toBe('invalid-icon');
+    const renamed = renameCategory(food, 'Almuerzos', [food]);
+    expect(renamed).toStrictEqual({ ...food, name: 'Almuerzos' });
+    expect(archiveCategory(food).archived).toBe(true);
+  });
+
+  it('borrar algo referenciado -> in-use', () => {
+    const tx = createTransaction(T1, input, ctx);
+    expect(codeOf(() => { assertCanDeleteAccount(A1, [tx]); })).toBe('in-use');
+    expect(codeOf(() => { assertCanDeleteCategory(C1, [tx]); })).toBe('in-use');
+    expect(codeOf(() => { assertCanDeleteAccount(A2, [tx]); })).toBeUndefined();
+    expect(codeOf(() => { assertCanDeleteCategory(C2, [tx]); })).toBeUndefined();
+  });
+});
+
+describe('validación de transacciones: cada code', () => {
+  const create = (patch: Partial<TransactionInput>, c = ctx) => () =>
+    createTransaction(T1, { ...input, ...patch }, c);
+
+  it('caso feliz', () => {
+    expect(createTransaction(T1, input, ctx)).toStrictEqual({
+      id: T1,
+      date: '2026-11-30',
+      amountMinor: 150000,
+      currency: 'ARS',
+      categoryId: C1,
+      note: 'almuerzo',
+      source: { kind: 'account', accountId: A1 },
+    });
+  });
+
+  it('invalid-amount', () => {
+    for (const amountMinor of [0, -1, 1.5, NaN, 10_000_000_000_000]) {
+      expect(codeOf(create({ amountMinor }))).toBe('invalid-amount');
+    }
+  });
+  it('invalid-date', () => {
+    expect(codeOf(create({ date: '2026-02-29' }))).toBe('invalid-date');
+  });
+  it('note-too-long', () => {
+    expect(codeOf(create({ note: 'a'.repeat(201) }))).toBe('note-too-long');
+    expect(codeOf(create({ note: '🧉'.repeat(200) }))).toBeUndefined();
+  });
+  it('unknown-account / unknown-category', () => {
+    expect(codeOf(create({ accountId: A2.replace('2', '9') }))).toBe('unknown-account');
+    expect(codeOf(create({ categoryId: C1.replace('3', '9') }))).toBe('unknown-category');
+  });
+  it('archived-account / archived-category', () => {
+    expect(codeOf(create({}, { ...ctx, accounts: [archiveAccount(cash), dollars] }))).toBe('archived-account');
+    expect(codeOf(create({}, { ...ctx, categories: [archiveCategory(food), pay] }))).toBe('archived-category');
+  });
+  it('currency-mismatch', () => {
+    expect(codeOf(create({ currency: 'USD' }))).toBe('currency-mismatch');
+    expect(codeOf(create({ accountId: A2 }))).toBe('currency-mismatch');
+  });
+});
+
+describe('updateTransaction', () => {
+  const prev = createTransaction(T1, input, ctx);
+
+  it('conserva id y claves desconocidas', () => {
+    const withExtra: Transaction = { ...prev, ...{ recurringRuleId: 'r' } };
+    const next = updateTransaction(withExtra, { ...input, amountMinor: 200000 }, ctx);
+    expect(next).toStrictEqual({ ...withExtra, amountMinor: 200000 });
+  });
+
+  it('un movimiento que referencia algo archivado se puede editar sin cambiar la referencia', () => {
+    const archivedCtx = {
+      accounts: [archiveAccount(cash), dollars],
+      categories: [archiveCategory(food), pay],
+    };
+    expect(updateTransaction(prev, { ...input, note: 'otra' }, archivedCtx).note).toBe('otra');
+    expect(codeOf(() => updateTransaction(prev, { ...input, categoryId: C2 }, { ...archivedCtx, categories: [food, archiveCategory(pay)] }))).toBe('archived-category');
+    expect(codeOf(() => updateTransaction(createTransaction(T1, { ...input, accountId: A1 }, ctx), { ...input, accountId: A2, currency: 'USD' }, { ...ctx, accounts: [cash, archiveAccount(dollars)] }))).toBe('archived-account');
+  });
+});
+
+describe('transactionsOfMonth', () => {
+  const mk = (id: string, date: string): Transaction =>
+    createTransaction(id, { ...input, date }, ctx);
+  it('filtra el mes y ordena por fecha desc con desempate estable por id', () => {
+    const a = mk('00000000-0000-4000-8000-00000000000b', '2026-11-10');
+    const b = mk('00000000-0000-4000-8000-00000000000a', '2026-11-10');
+    const c = mk('00000000-0000-4000-8000-00000000000c', '2026-11-25');
+    const d = mk('00000000-0000-4000-8000-00000000000d', '2026-10-31');
+    const result = transactionsOfMonth([a, b, c, d], monthOf(parseLocalDate('2026-11-01')));
+    expect(result.map((tx) => tx.id)).toStrictEqual([c.id, b.id, a.id]);
+  });
+});
