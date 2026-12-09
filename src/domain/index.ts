@@ -1,5 +1,16 @@
 export { ACCOUNT_TYPES, archiveAccount, assertCanDeleteAccount, createAccount, parseAccount, renameAccount } from './account';
 export type { Account, AccountInput, AccountType } from './account';
+export {
+  archiveCard,
+  assertCanDeleteCard,
+  clearStatementDates,
+  createCard,
+  parseCard,
+  renameCard,
+  setCardDays,
+  setStatementDates,
+} from './card';
+export type { Card, CardDaysInput, CardInput, StatementDates } from './card';
 export { AmountParseError, formatMoney, parseAmountInput } from './amount-format';
 export type { AmountParseReason } from './amount-format';
 export {
@@ -15,9 +26,15 @@ export { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES, SETTINGS_ID } from './defaults';
 export {
   DEFAULT_TIME_ZONE,
   InvalidDateError,
+  addDays,
+  clampDay,
+  compareDates,
+  dateIn,
   formatDayLabel,
   formatMonthLabel,
   isLocalDate,
+  isYearMonth,
+  lastDayOfMonth,
   monthOf,
   parseLocalDate,
   shiftMonth,
@@ -30,8 +47,9 @@ export { CURRENCIES, MAX_AMOUNT_MINOR, add, isCurrency, money, subtract, totalsB
 export type { Currency, Money } from './money';
 export { groupByDay, monthTotals, transactionsOfMonth } from './queries';
 export type { DayGroup, MonthTotals } from './queries';
+export { closingOf, dueOf, inStatement, statementFor, statementTotals } from './statement';
 export { createTransaction, parseTransaction, updateTransaction } from './transaction';
-export type { Transaction, TransactionContext, TransactionInput } from './transaction';
+export type { Transaction, TransactionContext, TransactionInput, TransactionSource } from './transaction';
 export {
   InvalidEntityError,
   codePointLength,

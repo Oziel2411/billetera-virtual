@@ -68,5 +68,5 @@ export function archiveAccount(account: Account): Account {
 
 /** Una cuenta referenciada por movimientos no se borra: se archiva. */
 export function assertCanDeleteAccount(id: string, transactions: readonly Transaction[]): void {
-  if (transactions.some((tx) => tx.source.accountId === id)) throw new ValidationError('in-use');
+  if (transactions.some((tx) => tx.source.kind === 'account' && tx.source.accountId === id)) throw new ValidationError('in-use');
 }

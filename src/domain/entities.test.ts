@@ -7,6 +7,8 @@ import {
   archiveCategory,
   assertCanDeleteAccount,
   assertCanDeleteCategory,
+  archiveCard,
+  createCard,
   createAccount,
   createCategory,
   createTransaction,
@@ -19,26 +21,28 @@ import {
   transactionsOfMonth,
   updateTransaction,
 } from './index';
-import type { Account, Category, Transaction, TransactionInput, ValidationCode } from './index';
+import type { Account, Card, Category, Transaction, TransactionInput, ValidationCode } from './index';
 
 const A1 = '11111111-1111-4111-8111-111111111111';
 const A2 = '22222222-2222-4222-8222-222222222222';
 const C1 = '33333333-3333-4333-8333-333333333333';
 const C2 = '44444444-4444-4444-8444-444444444444';
+const K1 = '66666666-6666-4666-8666-666666666666';
 const T1 = '55555555-5555-4555-8555-555555555555';
 
 const cash: Account = { id: A1, name: 'Efectivo', type: 'cash', currency: 'ARS', archived: false };
 const dollars: Account = { id: A2, name: 'Dólares', type: 'cash', currency: 'USD', archived: false };
 const food: Category = { id: C1, name: 'Comida', icon: '🍔', kind: 'expense', archived: false };
 const pay: Category = { id: C2, name: 'Sueldo', icon: '💼', kind: 'income', archived: false };
-const ctx = { accounts: [cash, dollars], categories: [food, pay] };
+const card: Card = { id: K1, name: 'Visa', closingDay: 28, dueDay: 8, archived: false, overrides: [] };
+const ctx = { accounts: [cash, dollars], cards: [card], categories: [food, pay] };
 
 const input: TransactionInput = {
   date: '2026-11-30',
   amountMinor: 150000,
   currency: 'ARS',
   categoryId: C1,
-  accountId: A1,
+  source: { kind: 'account', accountId: A1 },
   note: '  almuerzo  ',
 };
 
@@ -81,7 +85,19 @@ describe('parsers', () => {
     expect(() => parseTransaction({ ...tx, source: { kind: 'card', accountId: A1 } })).toThrow(
       InvalidEntityError,
     );
+    expect(() => parseTransaction({ ...tx, source: { kind: 'account', cardId: K1 } })).toThrow(
+      InvalidEntityError,
+    );
+    expect(() => parseTransaction({ ...tx, source: { kind: 'cheque', accountId: A1 } })).toThrow(
+      InvalidEntityError,
+    );
     expect(() => parseTransaction({ ...tx, currency: 'EUR' })).toThrow(InvalidEntityError);
+  });
+
+  it('parseTransaction acepta kind card con cardId y preserva claves desconocidas', () => {
+    const tx = createTransaction(T1, input, ctx);
+    const raw = { ...tx, source: { kind: 'card', cardId: K1, extra: 1 } };
+    expect(parseTransaction(raw)).toStrictEqual(raw);
   });
 
   it('el error es tipado y no incluye el dato', () => {
@@ -164,7 +180,7 @@ describe('validación de transacciones: cada code', () => {
     expect(codeOf(create({ note: '🧉'.repeat(200) }))).toBeUndefined();
   });
   it('unknown-account / unknown-category', () => {
-    expect(codeOf(create({ accountId: A2.replace('2', '9') }))).toBe('unknown-account');
+    expect(codeOf(create({ source: { kind: 'account', accountId: A2.replace('2', '9') } }))).toBe('unknown-account');
     expect(codeOf(create({ categoryId: C1.replace('3', '9') }))).toBe('unknown-category');
   });
   it('archived-account / archived-category', () => {
@@ -173,7 +189,7 @@ describe('validación de transacciones: cada code', () => {
   });
   it('currency-mismatch', () => {
     expect(codeOf(create({ currency: 'USD' }))).toBe('currency-mismatch');
-    expect(codeOf(create({ accountId: A2 }))).toBe('currency-mismatch');
+    expect(codeOf(create({ source: { kind: 'account', accountId: A2 } }))).toBe('currency-mismatch');
   });
 });
 
@@ -189,11 +205,12 @@ describe('updateTransaction', () => {
   it('un movimiento que referencia algo archivado se puede editar sin cambiar la referencia', () => {
     const archivedCtx = {
       accounts: [archiveAccount(cash), dollars],
+      cards: [card],
       categories: [archiveCategory(food), pay],
     };
     expect(updateTransaction(prev, { ...input, note: 'otra' }, archivedCtx).note).toBe('otra');
     expect(codeOf(() => updateTransaction(prev, { ...input, categoryId: C2 }, { ...archivedCtx, categories: [food, archiveCategory(pay)] }))).toBe('archived-category');
-    expect(codeOf(() => updateTransaction(createTransaction(T1, { ...input, accountId: A1 }, ctx), { ...input, accountId: A2, currency: 'USD' }, { ...ctx, accounts: [cash, archiveAccount(dollars)] }))).toBe('archived-account');
+    expect(codeOf(() => updateTransaction(createTransaction(T1, { ...input, source: { kind: 'account', accountId: A1 } }, ctx), { ...input, source: { kind: 'account', accountId: A2 }, currency: 'USD' }, { ...ctx, accounts: [cash, archiveAccount(dollars)] }))).toBe('archived-account');
   });
 });
 
@@ -207,5 +224,54 @@ describe('transactionsOfMonth', () => {
     const d = mk('00000000-0000-4000-8000-00000000000d', '2026-10-31');
     const result = transactionsOfMonth([a, b, c, d], monthOf(parseLocalDate('2026-11-01')));
     expect(result.map((tx) => tx.id)).toStrictEqual([c.id, b.id, a.id]);
+  });
+});
+
+describe('movimientos con tarjeta', () => {
+  const cardInput: TransactionInput = { ...input, source: { kind: 'card', cardId: K1 } };
+
+  it('caso feliz en ARS y en USD', () => {
+    expect(createTransaction(T1, cardInput, ctx).source).toStrictEqual({ kind: 'card', cardId: K1 });
+    expect(createTransaction(T1, { ...cardInput, currency: 'USD' }, ctx).currency).toBe('USD');
+  });
+
+  it('unknown-card y archived-card', () => {
+    expect(codeOf(() => createTransaction(T1, cardInput, { ...ctx, cards: [] }))).toBe('unknown-card');
+    expect(codeOf(() => createTransaction(T1, cardInput, { ...ctx, cards: [archiveCard(card)] }))).toBe('archived-card');
+  });
+
+  it('un movimiento de una tarjeta archivada se edita sin cambiar de tarjeta', () => {
+    const prev = createTransaction(T1, cardInput, ctx);
+    const archivedCtx = { ...ctx, cards: [archiveCard(card)] };
+    expect(updateTransaction(prev, { ...cardInput, note: 'otra' }, archivedCtx).note).toBe('otra');
+    const other = createCard('77777777-7777-4777-8777-777777777777', { name: 'Master', closingDay: 1, dueDay: 10 }, []);
+    const archivedOther = archiveCard(other);
+    expect(
+      codeOf(() => updateTransaction(prev, { ...cardInput, source: { kind: 'card', cardId: other.id } }, { ...ctx, cards: [card, archivedOther] })),
+    ).toBe('archived-card');
+  });
+
+  it('updateTransaction conserva el kind y las claves desconocidas del source', () => {
+    const base = createTransaction(T1, cardInput, ctx);
+    // Clave desconocida en el source, como la dejaría una versión futura.
+    const prev: Transaction = { ...base, source: { ...base.source, ...{ extra: 1 } } };
+    const next = updateTransaction(prev, { ...cardInput, note: 'x' }, ctx);
+    expect(next.source).toStrictEqual({ kind: 'card', cardId: K1, extra: 1 });
+  });
+
+  it('al cambiar de clase no arrastra el id anterior', () => {
+    const onAccount = createTransaction(T1, input, ctx);
+    const toCard = updateTransaction(onAccount, cardInput, ctx);
+    expect(toCard.source).toStrictEqual({ kind: 'card', cardId: K1 });
+    const back = updateTransaction(toCard, input, ctx);
+    expect(back.source).toStrictEqual({ kind: 'account', accountId: A1 });
+  });
+
+  it('el in-use de una cuenta ignora las compras con tarjeta, y el de la tarjeta las de cuenta', () => {
+    const onCard = createTransaction(T1, cardInput, ctx);
+    const onAccount = createTransaction(T1, input, ctx);
+    expect(() => { assertCanDeleteAccount(A1, [onCard]); }).not.toThrow();
+    expect(codeOf(() => { assertCanDeleteAccount(A1, [onAccount]); })).toBe('in-use');
+    expect(() => { assertCanDeleteAccount(K1, [onCard]); }).not.toThrow();
   });
 });

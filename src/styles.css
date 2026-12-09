@@ -279,3 +279,87 @@ input[type='date'] {
   flex-basis: 100%;
   justify-content: flex-end;
 }
+
+/* F4a: tarjetas */
+.header-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.header-actions button,
+.cards-screen .home-header button,
+.card-actions button,
+.card-new button,
+.chips .chip {
+  min-height: 44px;
+}
+
+.card-panel,
+.card-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.75rem;
+  background: var(--panel);
+  border-radius: 0.75rem;
+}
+
+.card-panel h2,
+.card-new h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.card-panel p,
+.statement p {
+  margin: 0;
+}
+
+.statement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--bg);
+}
+
+.statement h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.card-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.card-panel input,
+.card-new input {
+  background: var(--bg);
+}
+
+.card-panel input,
+.card-new input,
+.card-edit input {
+  width: 100%;
+  min-width: 0;
+}

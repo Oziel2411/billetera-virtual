@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DraftError } from '../app';
 import { ValidationError } from '../domain';
 import type { AmountParseReason, ValidationCode } from '../domain';
-import { draftErrorMessage, transactionErrorMessage } from './error-messages';
+import { cardErrorMessage, draftErrorMessage, transactionErrorMessage } from './error-messages';
 
 const GENERIC = 'No se pudo guardar. Probá de nuevo.';
 
@@ -26,6 +26,10 @@ const CODES: readonly ValidationCode[] = [
   'archived-category',
   'unknown-account',
   'unknown-category',
+  'unknown-card',
+  'archived-card',
+  'invalid-day',
+  'invalid-statement-dates',
   'invalid-amount',
   'invalid-date',
   'invalid-icon',
@@ -39,7 +43,7 @@ describe('mensajes de error', () => {
     const errors: DraftError[] = [
       ...REASONS.map((reason): DraftError => ({ field: 'amount', reason })),
       { field: 'category' },
-      { field: 'account' },
+      { field: 'source' },
     ];
     for (const error of errors) {
       const message = draftErrorMessage(error);
@@ -54,6 +58,13 @@ describe('mensajes de error', () => {
       expect(message).not.toBe('');
       expect(message).not.toBe(GENERIC);
     }
+  });
+
+  it('los mensajes de tarjetas son propios y no filtran datos', () => {
+    expect(cardErrorMessage(new ValidationError('in-use'))).toBe('Tiene compras: archivala.');
+    expect(cardErrorMessage(new ValidationError('invalid-statement-dates'))).not.toBe(GENERIC);
+    expect(cardErrorMessage(new ValidationError('duplicate-name'))).not.toBe(GENERIC);
+    expect(cardErrorMessage(new Error('falló con 123456'))).toBe(GENERIC);
   });
 
   it('un Error cualquiera devuelve el genérico', () => {

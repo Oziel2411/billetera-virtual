@@ -14,8 +14,10 @@ export type { VaultSnapshot } from './vault-store';
 export {
   buildTransactionInput,
   orderAccounts,
+  orderCards,
   orderCategories,
   previewAmount,
-  suggestAccountId,
+  sourceForKind,
+  suggestSource,
 } from './quick-entry';
 export type { Draft, DraftError, DraftResult } from './quick-entry';

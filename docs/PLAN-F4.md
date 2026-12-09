@@ -46,6 +46,7 @@ Las correcciones viven **dentro del registro de la tarjeta**: hay una sola colec
 - `closingOf(card, P)` = la corrección de `P` si existe; si no, `clampDay(P, card.closingDay)`, que lleva el 31 a 30, 29 o 28 según el mes, con bisiestos.
 - `dueOf(card, P)` = la corrección de `P` si existe; si no, la primera fecha **posterior** al cierre cuyo día sea `dueDay` (también ajustado al largo del mes). Por ejemplo, cierre 28/12 y día 8 dan 8/1; cierre 5/12 y día 15 dan 15/12.
 - **Ventana de una corrección:** el cierre corregido de `P` puede caer en `P` o en los días 1 a 10 de `P+1`. Así se cubre un banco que cierra el resumen "de diciembre" el 2 de enero. Además los cierres tienen que quedar **estrictamente crecientes**: `cierre(P-1) < cierre(P) < cierre(P+1)`, con los vecinos calculados. El vencimiento corregido va después del cierre y, como mucho, 31 días después.
+- **La regla de cierres crecientes se valida en toda operación que cambie fechas:** `setStatementDates`, `clearStatementDates` y `setCardDays`. Se calcula el resultado y se revisa cada período corregido junto con sus dos vecinos. Si se rompe la regla, la operación se rechaza con `invalid-statement-dates` y no se guarda nada. Por ejemplo, quitar la corrección de un mes cuyo vecino anterior cierra el 5, cuando el día aproximado es el 3. `statementFor` igual tiene que tolerar datos no crecientes sin lanzar, porque puede leer datos viejos o importados.
 
 ### En qué resumen cae una compra (derivado, no guardado)
 - `statementFor(card, date): YearMonth | null`: de los períodos `M-1`, `M` y `M+1` (con `M = monthOf(date)`), toma **el primero** con `inStatement(date, closingOf(card, P))`. Gracias a la ventana y al orden creciente, alcanza con esos tres.
@@ -54,7 +55,8 @@ Las correcciones viven **dentro del registro de la tarjeta**: hay una sola colec
 - Límites: en `2000-01`, `M-1` no existe y se saltea. Una compra posterior al cierre de `2100-12` no tiene resumen: la función devuelve `null` y la UI muestra "sin resumen". **Nunca lanza.**
 
 ### Cambiar el día aproximado no reescribe el pasado
-`setCardDays(card, input, transactions, today)`: antes de cambiar los días, **fija como corrección** las fechas actuales de cada período **anterior al resumen abierto** (`statementFor(card, today)`) que tenga compras de esa tarjeta y no tenga corrección. Así los resúmenes ya cerrados no cambian de fecha. El abierto y los futuros toman los días nuevos.
+`setCardDays(card, input, transactions, today)`: antes de cambiar los días, **fija como corrección** las fechas actuales de **todos** los períodos cerrados `P` sin corrección, desde el mes anterior al de la primera compra con esa tarjeta hasta el anterior al resumen abierto: `shiftMonth(monthOf(primeraCompra), -1) <= P < statementFor(card, today)`, todo calculado con los días viejos. Así los resúmenes ya cerrados no cambian de fecha. El abierto y los futuros toman los días nuevos.
+- No alcanza con fijar los períodos que tienen compras. El resumen de una compra depende de los cierres de `M-1`, `M` y `M+1`, así que dejar sin fijar un vecino vacío puede mover la compra. Ejemplo encontrado en la implementación: cierre el día 5, una compra el 20/10 (resumen de noviembre) y el día cambiado a 28. Si octubre no se fija, la compra pasa al resumen de octubre.
 
 ### Movimientos
 ```ts
@@ -73,6 +75,7 @@ export type TransactionSource =
   - Si el `kind` no cambia, usa `{ ...prev.source, ...input.source }`, que conserva las claves desconocidas.
   - Si cambia, usa **solo** `input.source`: nunca arrastra un `accountId` a una tarjeta ni al revés.
 - Regla `in-use`: `assertCanDeleteAccount` mira solo las compras con cuenta. `assertCanDeleteCard` mira solo las compras con tarjeta.
+- **En F4a las tarjetas son solo para gastos.** Un ingreso con tarjeta sería un reintegro (F4b). La UI no ofrece tarjetas cuando el tipo es Ingreso, y `sourceForKind` cambia la tarjeta por la cuenta sugerida al pasar a Ingreso. El dominio no lo prohíbe.
 
 ### Códigos nuevos de `ValidationError`
 `unknown-card`, `archived-card`, `invalid-day` (día de cierre o vencimiento fuera de 1..31, o no entero) e `invalid-statement-dates` (fuera de la ventana, cierres no crecientes o vencimiento fuera de rango). Los nombres de tarjeta usan las reglas de las cuentas: `normalizeName`, `nameKey`, `duplicate-name` entre tarjetas no archivadas, 40 *code points*.
@@ -95,18 +98,19 @@ export type TransactionSource =
 |---|---|
 | `src/domain/dates.ts` | `lastDayOfMonth(ym)`, `clampDay(ym, day)`, `dateIn(ym, day)` y `addDays(date, n)` (acá por la regla de lint de `new Date(x)`), y `compareDates`. `addDays` devuelve `LocalDate \| null` fuera de rango |
 | `src/domain/card.ts` (nuevo) | Tipos, `parseCard`, `createCard`, `renameCard`, `setCardDays`, `archiveCard`, `assertCanDeleteCard`, `setStatementDates` y `clearStatementDates` |
-| `src/domain/statement.ts` (nuevo) | `closingOf`, `dueOf`, `inStatement`, `statementFor` y `statementTotals(transactions, cardId, period)` (por moneda, con `totalsByCurrency`) |
+| `src/domain/statement.ts` (nuevo) | `closingOf` y `dueOf` (devuelven `LocalDate \| null`), `inStatement`, `statementFor` y `statementTotals(card, transactions, period)` (por moneda, con `totalsByCurrency`; necesita la tarjeta para calcular el período de cada compra) |
 | `src/domain/transaction.ts` | `TransactionSource`, parse, `check` y `updateTransaction` según el §1 |
 | `src/domain/account.ts` | `assertCanDeleteAccount` filtra por `kind === 'account'` |
 | `src/domain/errors.ts` | Los 4 códigos nuevos |
 | `src/domain/index.ts` | Exports |
 | `src/app/vault-store.ts` | Repo `cards`; `VaultSnapshot.cards`; `load()` carga `cards` y migra `settings`; `DATA_VERSION = 2`; métodos `createCard`, `renameCard`, `setCardDays(id, input, now)`, `archiveCard`, `deleteCard`, `setStatementDates(cardId, period, closing, due)` y `clearStatementDates(cardId, period)`. La siembra **no** crea tarjetas |
-| `src/app/quick-entry.ts` | `Draft.accountId` pasa a `source: TransactionSource \| null`, más `currency: Currency`. `suggestSource` reemplaza a `suggestAccountId` y cuenta las dos clases de medio de pago en los últimos 20. El empate se resuelve por el orden de las cuentas y después el de las tarjetas (`orderCards`: por nombre). Si no hay candidato, va la primera cuenta. `buildTransactionInput`: con cuenta, la moneda es la de la cuenta; con tarjeta, la moneda del borrador. El error de campo `account` pasa a `source` |
+| `src/app/use-vault.ts`, `src/app/index.ts` | `EMPTY_SNAPSHOT` incluye `cards: []`; exports nuevos |
+| `src/app/quick-entry.ts` | `Draft.accountId` pasa a `source: TransactionSource \| null`, más `currency: Currency`. `sourceForKind` reemplaza la tarjeta por la cuenta sugerida al pasar a Ingreso. `suggestSource` reemplaza a `suggestAccountId` y cuenta las dos clases de medio de pago en los últimos 20. El empate se resuelve por el orden de las cuentas y después el de las tarjetas (`orderCards`: por nombre). Si no hay candidato, va la primera cuenta. `buildTransactionInput`: con cuenta, la moneda es la de la cuenta; con tarjeta, la moneda del borrador. El error de campo `account` pasa a `source` |
 | `src/ui/QuickEntry.tsx` | Los botones "Cuenta" pasan a **"Medio de pago"**: primero las cuentas y después las tarjetas (`💳 Nombre`). Con una tarjeta elegida aparece el selector **ARS \| USD** (`aria-pressed`). La vista previa usa esa moneda. Al guardar una compra con tarjeta, la línea de estado agrega "· resumen {mes}" |
 | `src/ui/MonthList.tsx` | La fila muestra el medio de pago, y para las tarjetas "· resumen {mes}" (o "sin resumen"). Una tarjeta inexistente muestra "Tarjeta desconocida". Las compras con tarjeta suman a Gastos por la fecha de compra (vista *consumo*) |
 | `src/ui/HomeScreen.tsx` | Botón **Tarjetas** en el encabezado, con estado `view: 'home' \| 'cards'`. Sigue llamando a `useVault()` una sola vez |
 | `src/ui/CardsScreen.tsx` (nuevo) | Ver §4 |
-| `src/ui/error-messages.ts` | Mensajes de los códigos nuevos, en `VALIDATION_MESSAGES` (es un `Record`, así que es exhaustivo) y en `validationMessage` |
+| `src/ui/error-messages.ts` | Mensajes de los códigos nuevos, en `VALIDATION_MESSAGES` (es un `Record`, así que es exhaustivo) y en `validationMessage`. `cardErrorMessage` para la pantalla de tarjetas: "Tiene compras: archivala" en `in-use` y los mensajes de nombre; en el resto delega en `transactionErrorMessage` |
 | `src/styles.css` | Clases para la pantalla de tarjetas. Sin estilos inline |
 
 ---
@@ -115,11 +119,11 @@ export type TransactionSource =
 - **Encabezado:** "‹ Volver" y el título "Tarjetas".
 - **Por cada tarjeta activa:**
   - El nombre, "cierra ~día X · vence ~día Y".
-  - El **resumen abierto** (`statementFor(card, hoy)`) y el **siguiente**, cada uno con:
+  - El **resumen abierto** (`statementFor(card, hoy)`), el **siguiente** y el **último cerrado** (`shiftMonth(abierto, -1)`), en ese orden. El último cerrado es necesario por dos razones: el resumen real llega después del cierre y ahí es cuando se corrige, y si una corrección deja cerrado el resumen abierto, todavía se puede quitar. Cada uno con:
     - el período (`formatMonthLabel`);
     - el cierre y el vencimiento (`formatDayLabel`, con la marca "corregido" si vienen de una corrección);
     - los totales en ARS y en USD (la línea de USD solo si hay compras en USD).
-- **"Corregir fechas"** en cada uno de esos dos resúmenes: muestra dos `<input type="date">` (cierre y vencimiento), con **Guardar** y **Quitar corrección**. Los errores salen con `transactionErrorMessage`.
+- **"Corregir fechas"** en cada uno de esos tres resúmenes: muestra dos `<input type="date">` (cierre y vencimiento), con **Guardar** y **Quitar corrección**. Los errores salen con `transactionErrorMessage`.
 - **Editar:** nombre, día de cierre y día de vencimiento, con `type="text" inputMode="numeric"`. Si cambian los días, se avisa: "Los resúmenes ya cerrados conservan sus fechas".
 - **Archivar** y **Borrar**. Borrar una tarjeta con compras da `in-use`, con el mensaje "Tiene compras: archivala".
 - **Nueva tarjeta:** nombre, día de cierre y día de vencimiento.
@@ -150,7 +154,9 @@ export type TransactionSource =
    - `overrides` con forma inválida, que dan `InvalidEntityError`;
    - `duplicate-name` entre tarjetas;
    - `setStatementDates` fuera de la ventana, con cierres no crecientes, con vencimiento antes del cierre y con vencimiento más de 31 días después;
-   - **`setCardDays` fija solo los períodos cerrados que tienen compras y no tienen corrección**;
+   - **`setCardDays` fija todos los períodos cerrados desde el mes anterior a la primera compra**, sin tocar los que ya tienen corrección. Incluye el caso del 20/10 con el cierre que pasa del 5 al 28;
+   - `setCardDays` y `clearStatementDates` que romperían los cierres crecientes dan `invalid-statement-dates` y no cambian la tarjeta;
+   - `statementFor` con correcciones no crecientes (datos viejos) no lanza;
    - `assertCanDeleteCard` con `in-use`.
 4. `entities.test.ts`:
    - **se invierte** el test que hoy afirma que `kind: 'card'` se rechaza (`entities.test.ts:81`): ahora `card` con `cardId` se acepta, y `card` sin `cardId` o un `kind` desconocido se rechazan;

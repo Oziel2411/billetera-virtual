@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidDateError, formatDayLabel, formatMonthLabel, monthOf, parseLocalDate, shiftMonth, todayIn } from './index';
+import { InvalidDateError, addDays, clampDay, compareDates, dateIn, formatDayLabel, formatMonthLabel, lastDayOfMonth, monthOf, parseLocalDate, shiftMonth, todayIn } from './index';
 import type { YearMonth } from './index';
 
 describe('dates', () => {
@@ -47,5 +47,45 @@ describe('shiftMonth y etiquetas', () => {
 
   it('formatMonthLabel', () => {
     expect(formatMonthLabel(ym('2026-12'))).toBe('diciembre 2026');
+  });
+});
+
+describe('días del mes', () => {
+  const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
+
+  it('lastDayOfMonth: febrero común y bisiesto, meses de 30 y de 31', () => {
+    expect(lastDayOfMonth(ym('2026-02'))).toBe(28);
+    expect(lastDayOfMonth(ym('2028-02'))).toBe(29);
+    expect(lastDayOfMonth(ym('2026-04'))).toBe(30);
+    expect(lastDayOfMonth(ym('2026-12'))).toBe(31);
+  });
+
+  it('clampDay lleva el día al largo del mes', () => {
+    expect(clampDay(ym('2026-02'), 31)).toBe(28);
+    expect(clampDay(ym('2028-02'), 30)).toBe(29);
+    expect(clampDay(ym('2026-06'), 31)).toBe(30);
+    expect(clampDay(ym('2026-06'), 15)).toBe(15);
+  });
+
+  it('dateIn arma la fecha ajustada, o null fuera de rango', () => {
+    expect(dateIn(ym('2026-02'), 31)).toBe('2026-02-28');
+    expect(dateIn(ym('2026-12'), 5)).toBe('2026-12-05');
+    expect(dateIn('1999-12' as YearMonth, 5)).toBeNull();
+  });
+
+  it('addDays cruza meses y años, y devuelve null fuera de 2000–2100', () => {
+    expect(addDays(parseLocalDate('2026-12-31'), 1)).toBe('2027-01-01');
+    expect(addDays(parseLocalDate('2026-03-01'), -1)).toBe('2026-02-28');
+    expect(addDays(parseLocalDate('2028-02-28'), 1)).toBe('2028-02-29');
+    expect(addDays(parseLocalDate('2026-12-01'), 31)).toBe('2027-01-01');
+    expect(addDays(parseLocalDate('2100-12-31'), 1)).toBeNull();
+    expect(addDays(parseLocalDate('2000-01-01'), -1)).toBeNull();
+    expect(addDays(parseLocalDate('2026-12-01'), 1.5)).toBeNull();
+  });
+
+  it('compareDates', () => {
+    expect(compareDates(parseLocalDate('2026-12-01'), parseLocalDate('2026-12-02'))).toBeLessThan(0);
+    expect(compareDates(parseLocalDate('2026-12-02'), parseLocalDate('2026-12-02'))).toBe(0);
+    expect(compareDates(parseLocalDate('2027-01-01'), parseLocalDate('2026-12-02'))).toBeGreaterThan(0);
   });
 });

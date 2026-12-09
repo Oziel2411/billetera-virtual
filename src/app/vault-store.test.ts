@@ -6,17 +6,20 @@ import {
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
   SETTINGS_ID,
+  monthOf,
+  parseLocalDate,
   ValidationError,
   readSafeInt,
   readString,
   isRecord,
   InvalidEntityError,
 } from '../domain';
-import type { TransactionInput, ValidationCode } from '../domain';
+import type { TransactionInput, ValidationCode, YearMonth } from '../domain';
 import { DexieAdapter, EncryptedRepo, isUuid } from '../storage';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from '../storage';
 import { CorruptDataError, UnsupportedDataVersionError } from './errors';
 import { DATA_VERSION, VaultStore } from './vault-store';
+import type { VaultSnapshot } from './vault-store';
 
 let key: CryptoKey;
 beforeAll(async () => {
@@ -52,13 +55,27 @@ const baseInput: TransactionInput = {
   amountMinor: 123456,
   currency: 'ARS',
   categoryId: groceriesId,
-  accountId: cashId,
+  source: { kind: 'account', accountId: cashId },
   note: 'Supermercado Día',
 };
 
 function counts(store: VaultStore): [number, number, number] {
   const s = store.getSnapshot();
   return [s.accounts.length, s.categories.length, s.transactions.length];
+}
+
+/** Repo sin validación de forma, para leer y escribir registros de prueba. */
+function anyRepo(adapter: StorageAdapter, store: string): EncryptedRepo<Record<string, unknown> & { id: string }> {
+  return new EncryptedRepo(adapter, key, store, (v: unknown) => {
+    if (!isRecord(v)) throw new InvalidEntityError(store, 'root');
+    return { ...v, id: readString(v, store, 'id') };
+  });
+}
+
+async function readSettings(adapter: StorageAdapter): Promise<Record<string, unknown>> {
+  const found = await anyRepo(adapter, 'settings').get(SETTINGS_ID);
+  if (found === undefined) throw new Error('falta settings');
+  return found;
 }
 
 async function codeOf(promise: Promise<unknown>): Promise<ValidationCode | undefined> {
@@ -316,6 +333,178 @@ describe('VaultStore: escrituras', () => {
     const store = new VaultStore(adapter, key);
     await store.load();
     expect(await codeOf(store.createTransaction({ ...baseInput, currency: 'USD' }))).toBe('currency-mismatch');
+  });
+});
+
+describe('VaultStore: tarjetas y dataVersion 2', () => {
+  const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
+  const visa = { name: 'Visa Galicia', closingDay: 28, dueDay: 8 };
+
+  /** `getAll` no garantiza el orden de inserción: se compara ordenado por id. */
+  const byId = (snapshot: VaultSnapshot): VaultSnapshot => {
+    const sort = <T extends { readonly id: string }>(items: readonly T[]): T[] =>
+      [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
+    return {
+      accounts: sort(snapshot.accounts),
+      categories: sort(snapshot.categories),
+      cards: sort(snapshot.cards),
+      transactions: sort(snapshot.transactions),
+    };
+  };
+
+  /** Lo guardado tiene que volver igual al abrir de nuevo: el desbloqueo falla cerrado. */
+  async function expectRoundTrip(store: VaultStore, name: string): Promise<void> {
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
+  }
+
+  it('una bóveda nueva siembra dataVersion 2 y los mismos 19 registros', async () => {
+    const { adapter } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    expect(await adapter.countRecords()).toBe(19);
+    expect(store.getSnapshot().cards).toStrictEqual([]);
+    expect(DATA_VERSION).toBe(2);
+    expect((await readSettings(adapter))['dataVersion']).toBe(2);
+  });
+
+  it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    await expectRoundTrip(store, name);
+    await store.renameCard(card.id, 'Visa');
+    await expectRoundTrip(store, name);
+    await store.setCardDays(card.id, { closingDay: 5, dueDay: 15 }, new Date('2026-12-10T12:00:00Z'));
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cards[0]?.closingDay).toBe(5);
+    await store.archiveCard(card.id);
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cards[0]?.archived).toBe(true);
+    await store.deleteCard(card.id);
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cards).toHaveLength(0);
+    expect(await codeOf(store.deleteCard(card.id))).toBe('not-found');
+  });
+
+  it('ida y vuelta: corregir y quitar las fechas de un resumen', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    await store.setStatementDates(card.id, ym('2026-12'), '2027-01-02', '2027-01-12');
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cards[0]?.overrides).toHaveLength(1);
+    expect(await codeOf(store.setStatementDates(card.id, ym('2026-12'), '2027-02-02', '2027-02-12'))).toBe('invalid-statement-dates');
+    await store.clearStatementDates(card.id, ym('2026-12'));
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cards[0]?.overrides).toHaveLength(0);
+  });
+
+  it('ida y vuelta: compras con tarjeta en ARS y en USD; la tarjeta con compras no se borra', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    const source = { kind: 'card', cardId: card.id } as const;
+    const ars = await store.createTransaction({ ...baseInput, source });
+    const usd = await store.createTransaction({ ...baseInput, source, currency: 'USD', amountMinor: 2500 });
+    await expectRoundTrip(store, name);
+    const reloaded = new VaultStore(reopen(name), key);
+    await reloaded.load();
+    expect(byId(reloaded.getSnapshot()).transactions).toStrictEqual(byId(store.getSnapshot()).transactions);
+    expect(reloaded.getSnapshot().transactions).toHaveLength(2);
+    expect(reloaded.getSnapshot().transactions.map((t) => t.currency).sort()).toStrictEqual(['ARS', 'USD']);
+    expect([ars.id, usd.id].sort()).toStrictEqual(reloaded.getSnapshot().transactions.map((t) => t.id).sort());
+    expect(await codeOf(store.deleteCard(card.id))).toBe('in-use');
+    expect(await codeOf(store.deleteAccount(cashId))).toBeUndefined();
+    await store.archiveCard(card.id);
+    expect(await codeOf(store.createTransaction({ ...baseInput, source }))).toBe('archived-card');
+  });
+
+  it('compra con tarjeta inexistente -> unknown-card', async () => {
+    const { adapter } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const source = { kind: 'card', cardId: 'no-existe' } as const;
+    expect(await codeOf(store.createTransaction({ ...baseInput, source }))).toBe('unknown-card');
+  });
+
+  it('setCardDays no mueve los resúmenes cerrados con compras', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    const source = { kind: 'card', cardId: card.id } as const;
+    await store.createTransaction({ ...baseInput, source, date: '2026-10-20' });
+    await store.setCardDays(card.id, { closingDay: 5, dueDay: 15 }, new Date('2026-12-10T12:00:00Z'));
+    expect(store.getSnapshot().cards[0]?.overrides.map((o) => o.period)).toStrictEqual(['2026-09', '2026-10', '2026-11']);
+    await expectRoundTrip(store, name);
+  });
+
+  /** Una bóveda v1 (como la dejó F3): settings con dataVersion 1 y una clave desconocida. */
+  async function makeV1Vault(adapter: DexieAdapter): Promise<void> {
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    const settings = anyRepo(adapter, 'settings');
+    await settings.put({ id: SETTINGS_ID, dataVersion: 1, futuro: { x: 1 } });
+    const transactions = anyRepo(adapter, 'transactions');
+    await transactions.put({
+      id: '88888888-8888-4888-8888-888888888888',
+      date: '2026-11-30',
+      amountMinor: 123456,
+      currency: 'ARS',
+      categoryId: groceriesId,
+      note: 'Forma de F3',
+      source: { kind: 'account', accountId: cashId },
+    });
+  }
+
+  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v2 conservando claves', async () => {
+    const { adapter, name } = freshDb();
+    await makeV1Vault(adapter);
+    expect((await readSettings(adapter))['dataVersion']).toBe(1);
+
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().transactions).toHaveLength(1);
+    expect(store.getSnapshot().transactions[0]?.source).toStrictEqual({ kind: 'account', accountId: cashId });
+    expect(store.getSnapshot().cards).toStrictEqual([]);
+
+    const settings = await readSettings(adapter);
+    expect(settings['dataVersion']).toBe(2);
+    expect(settings['futuro']).toStrictEqual({ x: 1 });
+    await expectRoundTrip(store, name);
+  });
+
+  it('si la migración falla, load lanza y settings sigue en v1 (nada de v2 en disco)', async () => {
+    const { adapter, name } = freshDb();
+    await makeV1Vault(adapter);
+    const flaky = new FlakyAdapter(reopen(name));
+    flaky.failTransactions = true;
+    const store = new VaultStore(flaky, key);
+    await expect(store.load()).rejects.toThrow('falla simulada');
+    expect(store.getSnapshot().cards).toStrictEqual([]);
+    expect((await readSettings(adapter))['dataVersion']).toBe(1);
+  });
+
+  it('en la base cruda no aparece el nombre de una tarjeta', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    await store.createCard({ name: 'Naranja Secreta', closingDay: 10, dueDay: 20 });
+    const raw = new Dexie(name);
+    await raw.open();
+    try {
+      const rows = await raw.table<Record<string, unknown>>('records').toArray();
+      expect(rows).toHaveLength(20);
+      expect(JSON.stringify(rows)).not.toContain('Naranja');
+      expect(rows.some((row) => row['store'] === 'cards')).toBe(true);
+    } finally {
+      raw.close();
+    }
   });
 });
 

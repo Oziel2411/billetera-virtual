@@ -57,7 +57,7 @@ export function todayIn(now: Date, timeZone: string = DEFAULT_TIME_ZONE): LocalD
   return parseLocalDate(`${pick('year')}-${pick('month')}-${pick('day')}`);
 }
 
-function isYearMonth(text: string): text is YearMonth {
+export function isYearMonth(text: string): text is YearMonth {
   return MONTH_RE.test(text);
 }
 
@@ -113,4 +113,46 @@ export function formatDayLabel(date: LocalDate): string {
 export function formatMonthLabel(month: YearMonth): string {
   const { year, month: m } = splitMonth(month);
   return `${MONTH_LONG[m - 1] ?? ''} ${String(year)}`;
+}
+
+
+/** Último día del mes (28 a 31, con bisiestos). */
+export function lastDayOfMonth(month: YearMonth): number {
+  const { year, month: m } = splitMonth(month);
+  return daysInMonth(year, m);
+}
+
+/** Lleva un día 1..31 al largo del mes: el 31 pasa a 30, 29 o 28 según corresponda. */
+export function clampDay(month: YearMonth, day: number): number {
+  return Math.min(Math.max(day, 1), lastDayOfMonth(month));
+}
+
+function formatParts(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Fecha del día `day` (ajustado al largo del mes) de `month`. `null` si cae fuera de 2000–2100. */
+export function dateIn(month: YearMonth, day: number): LocalDate | null {
+  if (!Number.isSafeInteger(day)) return null;
+  const { year, month: m } = splitMonth(month);
+  const text = formatParts(year, m, clampDay(month, day));
+  return isLocalDate(text) ? text : null;
+}
+
+/** Fecha desplazada `n` días (puede ser negativo). `null` si sale de 2000–2100 o si `n` no es entero. */
+export function addDays(date: LocalDate, n: number): LocalDate | null {
+  if (!Number.isSafeInteger(n)) return null;
+  const year = parseInt(date.slice(0, 4), 10);
+  const month = parseInt(date.slice(5, 7), 10);
+  const day = parseInt(date.slice(8, 10), 10);
+  const shifted = new Date(Date.UTC(year, month - 1, day + n));
+  if (Number.isNaN(shifted.getTime())) return null;
+  const text = formatParts(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+  return isLocalDate(text) ? text : null;
+}
+
+/** Negativo, cero o positivo según `a` sea anterior, igual o posterior a `b`. */
+export function compareDates(a: LocalDate, b: LocalDate): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }

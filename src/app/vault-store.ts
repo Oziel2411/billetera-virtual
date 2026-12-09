@@ -3,20 +3,26 @@ import * as domain from '../domain';
 import type {
   Account,
   AccountInput,
+  Card,
+  CardDaysInput,
+  CardInput,
   Category,
   CategoryInput,
   Transaction,
   TransactionInput,
+  YearMonth,
 } from '../domain';
 import { EncryptedRepo, IntegrityError, newId } from '../storage';
 import type { StorageAdapter, WriteOp } from '../storage';
 import { CorruptDataError, UnsupportedDataVersionError } from './errors';
 
-export const DATA_VERSION = 1;
+/** 2: tarjetas y compras con tarjeta (F4a). */
+export const DATA_VERSION = 2;
 
 export interface VaultSnapshot {
   readonly accounts: readonly Account[];
   readonly categories: readonly Category[];
+  readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
 }
 
@@ -35,7 +41,7 @@ function parseSettings(value: unknown): Settings {
   };
 }
 
-const EMPTY: VaultSnapshot = { accounts: [], categories: [], transactions: [] };
+const EMPTY: VaultSnapshot = { accounts: [], categories: [], cards: [], transactions: [] };
 
 function replaceById<T extends { readonly id: string }>(items: readonly T[], next: T): T[] {
   return items.map((item) => (item.id === next.id ? next : item));
@@ -71,6 +77,7 @@ export class VaultStore {
 
   private readonly accounts: EncryptedRepo<Account>;
   private readonly categories: EncryptedRepo<Category>;
+  private readonly cards: EncryptedRepo<Card>;
   private readonly transactions: EncryptedRepo<Transaction>;
   private readonly settings: EncryptedRepo<Settings>;
 
@@ -80,6 +87,7 @@ export class VaultStore {
   ) {
     this.accounts = new EncryptedRepo(adapter, key, 'accounts', domain.parseAccount);
     this.categories = new EncryptedRepo(adapter, key, 'categories', domain.parseCategory);
+    this.cards = new EncryptedRepo(adapter, key, 'cards', domain.parseCard);
     this.transactions = new EncryptedRepo(adapter, key, 'transactions', domain.parseTransaction);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
@@ -110,8 +118,18 @@ export class VaultStore {
 
     const accounts = await this.loadAll('accounts', this.accounts);
     const categories = await this.loadAll('categories', this.categories);
+    const cards = await this.loadAll('cards', this.cards);
     const transactions = await this.loadAll('transactions', this.transactions);
-    this.snapshot = { accounts, categories, transactions };
+
+    // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
+    // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
+    // Si falla, `load()` lanza y no se escribió nada de la versión nueva.
+    if (settings.dataVersion < DATA_VERSION) {
+      const op = await this.settings.preparePut({ ...settings, dataVersion: DATA_VERSION });
+      await this.adapter.transaction([op]);
+    }
+
+    this.snapshot = { accounts, categories, cards, transactions };
     this.emit();
   }
 
@@ -154,6 +172,71 @@ export class VaultStore {
         ...s,
         accounts: removeById(s.accounts, id),
       }));
+    });
+  }
+
+  createCard(input: CardInput): Promise<Card> {
+    return this.enqueue(async () => {
+      const card = domain.createCard(newId(), input, this.snapshot.cards);
+      const op = await this.cards.preparePut(card);
+      await this.commit([op], (s) => ({ ...s, cards: [...s.cards, card] }));
+      return card;
+    });
+  }
+
+  renameCard(id: string, name: string): Promise<Card> {
+    return this.enqueue(async () => {
+      const card = domain.renameCard(findOrThrow(this.snapshot.cards, id), name, this.snapshot.cards);
+      return this.saveCard(card);
+    });
+  }
+
+  /** Cambia los días aproximados; los resúmenes ya cerrados con compras conservan sus fechas. `now` fija "hoy". */
+  setCardDays(id: string, input: CardDaysInput, now: Date): Promise<Card> {
+    return this.enqueue(async () => {
+      const card = domain.setCardDays(
+        findOrThrow(this.snapshot.cards, id),
+        input,
+        this.snapshot.transactions,
+        domain.todayIn(now),
+      );
+      return this.saveCard(card);
+    });
+  }
+
+  archiveCard(id: string): Promise<Card> {
+    return this.enqueue(async () => {
+      return this.saveCard(domain.archiveCard(findOrThrow(this.snapshot.cards, id)));
+    });
+  }
+
+  deleteCard(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.cards, id);
+      domain.assertCanDeleteCard(id, this.snapshot.transactions);
+      await this.commit([this.cards.prepareDelete(id)], (s) => ({
+        ...s,
+        cards: removeById(s.cards, id),
+      }));
+    });
+  }
+
+  setStatementDates(cardId: string, period: YearMonth, closing: string, due: string): Promise<Card> {
+    return this.enqueue(async () => {
+      const card = domain.setStatementDates(
+        findOrThrow(this.snapshot.cards, cardId),
+        period,
+        closing,
+        due,
+      );
+      return this.saveCard(card);
+    });
+  }
+
+  clearStatementDates(cardId: string, period: YearMonth): Promise<Card> {
+    return this.enqueue(async () => {
+      const card = domain.clearStatementDates(findOrThrow(this.snapshot.cards, cardId), period);
+      return this.saveCard(card);
     });
   }
 
@@ -229,6 +312,12 @@ export class VaultStore {
         transactions: removeById(s.transactions, id),
       }));
     });
+  }
+
+  private async saveCard(card: Card): Promise<Card> {
+    const op = await this.cards.preparePut(card);
+    await this.commit([op], (s) => ({ ...s, cards: replaceById(s.cards, card) }));
+    return card;
   }
 
   /**

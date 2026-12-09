@@ -8,10 +8,11 @@ import {
   monthOf,
   monthTotals,
   shiftMonth,
+  statementFor,
   todayIn,
   transactionsOfMonth,
 } from '../domain';
-import type { Currency, MonthTotals, YearMonth } from '../domain';
+import type { Card, Currency, MonthTotals, Transaction, YearMonth } from '../domain';
 import { transactionErrorMessage } from './error-messages';
 
 interface MonthListProps {
@@ -25,6 +26,21 @@ function money(amountMinor: number, currency: Currency): string {
 
 function totalsLine(totals: MonthTotals, currency: Currency): string {
   return `Gastos ${money(totals.expense[currency], currency)} · Ingresos ${money(totals.income[currency], currency)}`;
+}
+
+/** Medio de pago de la fila. Nunca lanza: una referencia rota da un texto genérico. */
+function sourceLabel(
+  tx: Transaction,
+  accountById: ReadonlyMap<string, { readonly name: string }>,
+  cardById: ReadonlyMap<string, Card>,
+): string {
+  if (tx.source.kind === 'account') {
+    return accountById.get(tx.source.accountId)?.name ?? 'Cuenta desconocida';
+  }
+  const card = cardById.get(tx.source.cardId);
+  if (card === undefined) return 'Tarjeta desconocida';
+  const period = statementFor(card, tx.date);
+  return `💳 ${card.name} · ${period === null ? 'sin resumen' : `resumen ${formatMonthLabel(period)}`}`;
 }
 
 export function MonthList({ snapshot, store }: MonthListProps) {
@@ -59,6 +75,11 @@ export function MonthList({ snapshot, store }: MonthListProps) {
   const accountById = useMemo(
     () => new Map(snapshot.accounts.map((account) => [account.id, account])),
     [snapshot.accounts],
+  );
+
+  const cardById = useMemo(
+    () => new Map(snapshot.cards.map((card) => [card.id, card])),
+    [snapshot.cards],
   );
 
   const prev = shiftMonth(month, -1);
@@ -133,7 +154,6 @@ export function MonthList({ snapshot, store }: MonthListProps) {
             <ul>
               {group.transactions.map((tx) => {
                 const category = categoryById.get(tx.categoryId);
-                const account = accountById.get(tx.source.accountId);
                 const isIncome = category?.kind === 'income';
                 return (
                   <li className="tx-row" key={tx.id}>
@@ -142,7 +162,7 @@ export function MonthList({ snapshot, store }: MonthListProps) {
                         {category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`}
                       </span>
                       {tx.note !== '' && <span className="tx-note">{tx.note}</span>}
-                      <span className="hint">{account === undefined ? 'Cuenta desconocida' : account.name}</span>
+                      <span className="hint">{sourceLabel(tx, accountById, cardById)}</span>
                     </div>
                     <span className={isIncome ? 'tx-amount income' : 'tx-amount'}>
                       {isIncome ? '+' : ''}

@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES, parseLocalDate } from '../domain';
-import type { Account, AmountParseReason, Category, Transaction } from '../domain';
+import type { Account, AmountParseReason, Card, Category, Transaction, TransactionSource } from '../domain';
 import {
   buildTransactionInput,
   orderAccounts,
+  orderCards,
   orderCategories,
   previewAmount,
-  suggestAccountId,
+  sourceForKind,
+  suggestSource,
 } from './quick-entry';
 import type { Draft } from './quick-entry';
 
@@ -25,6 +27,15 @@ function tx(n: number, accountId: string, date = '2026-12-01'): Transaction {
     note: '',
     source: { kind: 'account', accountId },
   };
+}
+
+const VISA: Card = { id: 'k-visa', name: 'Visa', closingDay: 28, dueDay: 8, archived: false, overrides: [] };
+const AMEX: Card = { id: 'k-amex', name: 'Amex', closingDay: 10, dueDay: 20, archived: false, overrides: [] };
+const acc = (id: string): TransactionSource => ({ kind: 'account', accountId: id });
+const crd = (id: string): TransactionSource => ({ kind: 'card', cardId: id });
+
+function ctx(n: number, cardId: string, date = '2026-12-01'): Transaction {
+  return { ...tx(n, 'x', date), source: { kind: 'card', cardId } };
 }
 
 function day(n: number): string {
@@ -91,16 +102,17 @@ describe('orderAccounts / orderCategories', () => {
   });
 });
 
-describe('suggestAccountId', () => {
+describe('suggestSource', () => {
+  const cards: Card[] = [];
   const accounts = DEFAULT_ACCOUNTS;
 
   it('sin movimientos devuelve Efectivo', () => {
-    expect(suggestAccountId([], accounts)).toBe(EFECTIVO.id);
+    expect(suggestSource([], accounts, cards)).toEqual(acc(EFECTIVO.id));
   });
 
   it('gana la más frecuente entre los últimos 20', () => {
     const txs = [tx(1, MP.id), tx(2, MP.id), tx(3, BANCO.id)];
-    expect(suggestAccountId(txs, accounts)).toBe(MP.id);
+    expect(suggestSource(txs, accounts, cards)).toEqual(acc(MP.id));
   });
 
   it('el movimiento número 21 no cuenta', () => {
@@ -110,28 +122,64 @@ describe('suggestAccountId', () => {
     for (let i = 0; i < 10; i += 1) txs.push(tx(i, BANCO.id, day(20)));
     for (let i = 10; i < 20; i += 1) txs.push(tx(i, MP.id, day(20)));
     txs.push(tx(20, BANCO.id, day(1)));
-    expect(suggestAccountId(txs, accounts)).toBe(MP.id);
+    expect(suggestSource(txs, accounts, cards)).toEqual(acc(MP.id));
   });
 
   it('en un empate gana el orden de orderAccounts', () => {
     const txs = [tx(1, BANCO.id), tx(2, MP.id)];
-    expect(suggestAccountId(txs, accounts)).toBe(MP.id);
+    expect(suggestSource(txs, accounts, cards)).toEqual(acc(MP.id));
   });
 
   it('ignora las cuentas archivadas', () => {
     const archivedMp = { ...MP, archived: true };
     const txs = [tx(1, MP.id), tx(2, MP.id), tx(3, BANCO.id)];
-    expect(suggestAccountId(txs, [EFECTIVO, archivedMp, BANCO])).toBe(BANCO.id);
+    expect(suggestSource(txs, [EFECTIVO, archivedMp, BANCO], cards)).toEqual(acc(BANCO.id));
   });
 
   it('si los últimos 20 usan solo cuentas archivadas, devuelve la primera de orderAccounts', () => {
     const archivedMp = { ...MP, archived: true };
-    expect(suggestAccountId([tx(1, MP.id)], [EFECTIVO, archivedMp, BANCO])).toBe(EFECTIVO.id);
+    expect(suggestSource([tx(1, MP.id)], [EFECTIVO, archivedMp, BANCO], cards)).toEqual(acc(EFECTIVO.id));
   });
 
   it('si todas están archivadas, devuelve null', () => {
     const all = accounts.map((a) => ({ ...a, archived: true }));
-    expect(suggestAccountId([tx(1, MP.id)], all)).toBeNull();
+    expect(suggestSource([tx(1, MP.id)], all, cards)).toBeNull();
+  });
+
+  it('cuenta también las tarjetas y puede ganar una tarjeta', () => {
+    const txs = [ctx(1, VISA.id), ctx(2, VISA.id), tx(3, MP.id)];
+    expect(suggestSource(txs, accounts, [VISA])).toEqual(crd(VISA.id));
+  });
+
+  it('empate entre cuenta y tarjeta: gana la cuenta; entre tarjetas, el orden por nombre', () => {
+    expect(suggestSource([ctx(1, VISA.id), tx(2, MP.id)], accounts, [VISA])).toEqual(acc(MP.id));
+    expect(suggestSource([ctx(1, VISA.id), ctx(2, AMEX.id)], accounts, [VISA, AMEX])).toEqual(crd(AMEX.id));
+  });
+
+  it('ignora las tarjetas archivadas y las que ya no existen', () => {
+    const archived = { ...VISA, archived: true };
+    expect(suggestSource([ctx(1, VISA.id), ctx(2, VISA.id)], accounts, [archived])).toEqual(acc(EFECTIVO.id));
+    expect(suggestSource([ctx(1, 'borrada')], accounts, [VISA])).toEqual(acc(EFECTIVO.id));
+  });
+
+  it('orderCards: por nombre y sin archivadas', () => {
+    expect(orderCards([VISA, { ...AMEX, archived: true }, { ...VISA, id: 'z', name: 'Cabal' }]).map((c) => c.name)).toEqual(['Cabal', 'Visa']);
+  });
+});
+
+describe('sourceForKind', () => {
+  it('un ingreso con tarjeta pasa a la cuenta sugerida', () => {
+    const txs = [tx(1, MP.id), tx(2, MP.id)];
+    expect(sourceForKind('income', crd(VISA.id), txs, DEFAULT_ACCOUNTS)).toEqual(acc(MP.id));
+    expect(sourceForKind('income', null, [], DEFAULT_ACCOUNTS)).toEqual(acc(EFECTIVO.id));
+  });
+
+  it('un ingreso con cuenta la mantiene', () => {
+    expect(sourceForKind('income', acc(BANCO.id), [], DEFAULT_ACCOUNTS)).toEqual(acc(BANCO.id));
+  });
+
+  it('un gasto con tarjeta la mantiene', () => {
+    expect(sourceForKind('expense', crd(VISA.id), [], DEFAULT_ACCOUNTS)).toEqual(crd(VISA.id));
   });
 });
 
@@ -140,7 +188,8 @@ describe('buildTransactionInput', () => {
     kind: 'expense',
     amountText: '1.500,50',
     categoryId: SUPER.id,
-    accountId: MP.id,
+    source: acc(MP.id),
+    currency: 'ARS',
     date: null,
     note: ' hola ',
   };
@@ -157,36 +206,36 @@ describe('buildTransactionInput', () => {
       'too-large': '99999999999999',
     };
     for (const [reason, amountText] of Object.entries(cases)) {
-      const result = buildTransactionInput({ ...base, amountText }, DEFAULT_ACCOUNTS, now);
+      const result = buildTransactionInput({ ...base, amountText }, DEFAULT_ACCOUNTS, [VISA], now);
       expect(result).toEqual({ ok: false, error: { field: 'amount', reason } });
     }
   });
 
   it('"0" da zero', () => {
-    expect(buildTransactionInput({ ...base, amountText: '0' }, DEFAULT_ACCOUNTS, now)).toEqual({
+    expect(buildTransactionInput({ ...base, amountText: '0' }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
       ok: false,
       error: { field: 'amount', reason: 'zero' },
     });
   });
 
-  it('falta de categoría, falta de cuenta y cuenta inexistente', () => {
-    expect(buildTransactionInput({ ...base, categoryId: null }, DEFAULT_ACCOUNTS, now)).toEqual({
+  it('falta de categoría, falta de medio de pago y medio inexistente', () => {
+    expect(buildTransactionInput({ ...base, categoryId: null }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
       ok: false,
       error: { field: 'category' },
     });
-    expect(buildTransactionInput({ ...base, accountId: null }, DEFAULT_ACCOUNTS, now)).toEqual({
+    expect(buildTransactionInput({ ...base, source: null }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
       ok: false,
-      error: { field: 'account' },
+      error: { field: 'source' },
     });
-    expect(buildTransactionInput({ ...base, accountId: 'nope' }, DEFAULT_ACCOUNTS, now)).toEqual({
+    expect(buildTransactionInput({ ...base, source: acc('nope') }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
       ok: false,
-      error: { field: 'account' },
+      error: { field: 'source' },
     });
   });
 
-  it('currency sale de la cuenta, la fecha null usa Buenos Aires y la nota va sin tocar', () => {
+  it('con cuenta la moneda sale de la cuenta (no del borrador), la fecha null usa Buenos Aires y la nota va sin tocar', () => {
     const usd: Account = { ...MP, currency: 'USD' };
-    const result = buildTransactionInput(base, [usd], now);
+    const result = buildTransactionInput({ ...base, currency: 'ARS' }, [usd], [VISA], now);
     expect(result).toEqual({
       ok: true,
       input: {
@@ -194,14 +243,29 @@ describe('buildTransactionInput', () => {
         amountMinor: 150050,
         currency: 'USD',
         categoryId: SUPER.id,
-        accountId: MP.id,
+        source: acc(MP.id),
         note: ' hola ',
       },
     });
   });
 
+  it('con tarjeta usa la moneda del borrador', () => {
+    const ars = buildTransactionInput({ ...base, source: crd(VISA.id) }, DEFAULT_ACCOUNTS, [VISA], now);
+    expect(ars.ok && ars.input.currency).toBe('ARS');
+    expect(ars.ok && ars.input.source).toEqual(crd(VISA.id));
+    const usd = buildTransactionInput({ ...base, source: crd(VISA.id), currency: 'USD' }, DEFAULT_ACCOUNTS, [VISA], now);
+    expect(usd.ok && usd.input.currency).toBe('USD');
+  });
+
+  it('tarjeta inexistente: error source', () => {
+    expect(buildTransactionInput({ ...base, source: crd('nope') }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
+      ok: false,
+      error: { field: 'source' },
+    });
+  });
+
   it('con date elegida, la respeta', () => {
-    const result = buildTransactionInput({ ...base, date: parseLocalDate('2026-11-05') }, DEFAULT_ACCOUNTS, now);
+    const result = buildTransactionInput({ ...base, date: parseLocalDate('2026-11-05') }, DEFAULT_ACCOUNTS, [VISA], now);
     expect(result.ok && result.input.date).toBe('2026-11-05');
   });
 });

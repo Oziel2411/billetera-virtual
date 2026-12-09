@@ -8,11 +8,14 @@ import {
 import type {
   Account,
   AmountParseReason,
+  Card,
   Category,
   CategoryKind,
+  Currency,
   LocalDate,
   Transaction,
   TransactionInput,
+  TransactionSource,
 } from '../domain';
 
 export interface Draft {
@@ -20,7 +23,10 @@ export interface Draft {
   /** Tal cual se tipeó. */
   readonly amountText: string;
   readonly categoryId: string | null;
-  readonly accountId: string | null;
+  /** Medio de pago: cuenta o tarjeta. */
+  readonly source: TransactionSource | null;
+  /** Solo se usa con tarjeta (ARS por defecto); con cuenta manda la moneda de la cuenta. */
+  readonly currency: Currency;
   /** `null` = hoy: se resuelve al guardar. */
   readonly date: LocalDate | null;
   /** Sin trim: lo hace el dominio. */
@@ -30,7 +36,7 @@ export interface Draft {
 export type DraftError =
   | { readonly field: 'amount'; readonly reason: AmountParseReason | 'zero' }
   | { readonly field: 'category' }
-  | { readonly field: 'account' };
+  | { readonly field: 'source' };
 
 export type DraftResult =
   | { readonly ok: true; readonly input: TransactionInput }
@@ -79,37 +85,72 @@ export function orderCategories(categories: readonly Category[], kind: CategoryK
   );
 }
 
-/** La cuenta más usada entre los últimos 20 movimientos (por fecha), sin archivadas. Empata el orden de `orderAccounts`. */
-export function suggestAccountId(
+/** Sin archivadas, por nombre. */
+export function orderCards(cards: readonly Card[]): Card[] {
+  return cards.filter((card) => !card.archived).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+}
+
+function sourceKey(source: TransactionSource): string {
+  return source.kind === 'account' ? `account:${source.accountId}` : `card:${source.cardId}`;
+}
+
+/**
+ * El medio de pago más usado entre los últimos 20 movimientos (por fecha), sin archivados.
+ * Empata el orden de las cuentas y después el de las tarjetas. Sin candidato, la primera cuenta.
+ */
+export function suggestSource(
   transactions: readonly Transaction[],
   accounts: readonly Account[],
-): string | null {
-  const ordered = orderAccounts(accounts);
-  const first = ordered[0]?.id ?? null;
+  cards: readonly Card[],
+): TransactionSource | null {
+  const candidates: TransactionSource[] = [
+    ...orderAccounts(accounts).map((account): TransactionSource => ({ kind: 'account', accountId: account.id })),
+    ...orderCards(cards).map((card): TransactionSource => ({ kind: 'card', cardId: card.id })),
+  ];
+  const first = orderAccounts(accounts)[0];
+  const fallback: TransactionSource | null =
+    first === undefined ? null : { kind: 'account', accountId: first.id };
   const recent = [...transactions]
     .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1))
     .slice(0, RECENT_WINDOW);
   const counts = new Map<string, number>();
   for (const tx of recent) {
-    const id = tx.source.accountId;
-    counts.set(id, (counts.get(id) ?? 0) + 1);
+    const key = sourceKey(tx.source);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  let best: string | null = null;
+  let best: TransactionSource | null = null;
   let bestCount = 0;
-  for (const account of ordered) {
-    const count = counts.get(account.id) ?? 0;
+  for (const candidate of candidates) {
+    const count = counts.get(sourceKey(candidate)) ?? 0;
     if (count > bestCount) {
-      best = account.id;
+      best = candidate;
       bestCount = count;
     }
   }
-  return best ?? first;
+  return best ?? fallback;
 }
 
-/** Valida en el orden visual: monto, categoría, cuenta. `now` resuelve la fecha `null` (hoy en Buenos Aires). */
+/**
+ * Las tarjetas son solo para gastos en F4a (un ingreso con tarjeta sería un reintegro: F4b).
+ * Al pasar a Ingreso, una tarjeta (o nada) se reemplaza por el medio sugerido entre las cuentas.
+ */
+export function sourceForKind(
+  kind: CategoryKind,
+  current: TransactionSource | null,
+  transactions: readonly Transaction[],
+  accounts: readonly Account[],
+): TransactionSource | null {
+  if (kind === 'income' && (current === null || current.kind === 'card')) {
+    return suggestSource(transactions, accounts, []);
+  }
+  return current;
+}
+
+/** Valida en el orden visual: monto, categoría, medio de pago. Con cuenta la moneda es la de la cuenta; con tarjeta, la del borrador. `now` resuelve la fecha `null` (hoy en Buenos Aires). */
 export function buildTransactionInput(
   draft: Draft,
   accounts: readonly Account[],
+  cards: readonly Card[],
   now: Date,
 ): DraftResult {
   let amountMinor: number;
@@ -123,18 +164,34 @@ export function buildTransactionInput(
   }
   if (amountMinor === 0) return { ok: false, error: { field: 'amount', reason: 'zero' } };
   if (draft.categoryId === null) return { ok: false, error: { field: 'category' } };
-  const account =
-    draft.accountId === null ? undefined : accounts.find((candidate) => candidate.id === draft.accountId);
-  if (account === undefined) return { ok: false, error: { field: 'account' } };
+  const resolved = resolveSource(draft, accounts, cards);
+  if (resolved === null) return { ok: false, error: { field: 'source' } };
   return {
     ok: true,
     input: {
       date: draft.date ?? todayIn(now),
       amountMinor,
-      currency: account.currency,
+      currency: resolved.currency,
       categoryId: draft.categoryId,
-      accountId: account.id,
+      source: resolved.source,
       note: draft.note,
     },
   };
+}
+
+function resolveSource(
+  draft: Draft,
+  accounts: readonly Account[],
+  cards: readonly Card[],
+): { readonly source: TransactionSource; readonly currency: Currency } | null {
+  const source = draft.source;
+  if (source === null) return null;
+  if (source.kind === 'account') {
+    const account = accounts.find((candidate) => candidate.id === source.accountId);
+    if (account === undefined) return null;
+    return { source: { kind: 'account', accountId: account.id }, currency: account.currency };
+  }
+  const card = cards.find((candidate) => candidate.id === source.cardId);
+  if (card === undefined) return null;
+  return { source: { kind: 'card', cardId: card.id }, currency: draft.currency };
 }

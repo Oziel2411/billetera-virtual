@@ -31,6 +31,10 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'archived-category': 'Esa categoría está archivada.',
   'unknown-account': 'La cuenta no existe.',
   'unknown-category': 'La categoría no existe.',
+  'unknown-card': 'La tarjeta no existe.',
+  'archived-card': 'Esa tarjeta está archivada.',
+  'invalid-day': 'El día tiene que estar entre 1 y 31.',
+  'invalid-statement-dates': 'Esas fechas no sirven para este resumen.',
   'invalid-amount': 'El monto no es válido.',
   'invalid-date': 'La fecha no es válida.',
   'invalid-icon': 'El ícono no es válido.',
@@ -91,15 +95,15 @@ const AMOUNT_MESSAGES: Record<AmountParseReason | 'zero', string> = {
   zero: 'El monto tiene que ser mayor a 0.',
 };
 
-/** Error del borrador de carga rápida (monto, categoría o cuenta). */
+/** Error del borrador de carga rápida (monto, categoría o medio de pago). */
 export function draftErrorMessage(error: DraftError): string {
   switch (error.field) {
     case 'amount':
       return AMOUNT_MESSAGES[error.reason];
     case 'category':
       return 'Elegí una categoría.';
-    case 'account':
-      return 'Elegí una cuenta.';
+    case 'source':
+      return 'Elegí un medio de pago.';
     default: {
       const _exhaustive: never = error;
       return _exhaustive;
@@ -136,6 +140,14 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
       return 'Esa categoría está archivada.';
     case 'currency-mismatch':
       return 'La moneda no coincide con la de la cuenta.';
+    case 'unknown-card':
+      return 'Esa tarjeta ya no existe. Elegí otra.';
+    case 'archived-card':
+      return 'Esa tarjeta está archivada.';
+    case 'invalid-day':
+      return 'El día tiene que estar entre 1 y 31.';
+    case 'invalid-statement-dates':
+      return 'Fechas no válidas: el cierre va en ese mes o a principios del siguiente, después del cierre anterior y antes del siguiente, y el vencimiento hasta 31 días después del cierre.';
     case 'not-found':
       return 'Ese movimiento ya no existe.';
     case 'name-required':
@@ -155,4 +167,25 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
 export function transactionErrorMessage(error: unknown, action: TransactionAction = 'save'): string {
   if (error instanceof ValidationError) return validationMessage(error.code, action);
   return GENERIC_MESSAGES[action];
+}
+
+/** Errores del store al operar con tarjetas o sus resúmenes. Nunca incluye `error.message`. */
+export function cardErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    switch (error.code) {
+      case 'in-use':
+        return 'Tiene compras: archivala.';
+      case 'duplicate-name':
+        return 'Ya tenés una tarjeta con ese nombre.';
+      case 'name-required':
+        return 'El nombre es obligatorio.';
+      case 'name-too-long':
+        return 'El nombre es demasiado largo.';
+      case 'not-found':
+        return 'Esa tarjeta ya no existe.';
+      default:
+        return validationMessage(error.code, 'save');
+    }
+  }
+  return 'No se pudo guardar. Probá de nuevo.';
 }
