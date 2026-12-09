@@ -112,3 +112,170 @@ button:disabled {
   opacity: 0.8;
   font-size: 0.9rem;
 }
+
+/* F3: carga rápida y lista del mes */
+input[type='text'],
+input[type='date'] {
+  font: inherit;
+  font-size: max(1rem, 16px);
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--fg);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+.home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.entry {
+  gap: 0.75rem;
+}
+
+.amount-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.amount-input {
+  flex: 1;
+  min-width: 0;
+  font-size: max(1.75rem, 16px);
+}
+
+.amount-row button {
+  min-height: 44px;
+}
+
+.preview,
+.status {
+  margin: 0;
+  min-height: 1.25rem;
+}
+
+.kind-toggle,
+.chips,
+.date-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.kind-toggle button,
+.chip,
+.category-grid button,
+.tx-actions button,
+.month-nav button,
+.date-row button {
+  min-height: 44px;
+}
+
+.kind-toggle button {
+  flex: 1;
+}
+
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.category-grid button,
+.kind-toggle button,
+.chip {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid transparent;
+}
+
+.category-grid button {
+  padding: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.category-grid button[aria-pressed='true'],
+.kind-toggle button[aria-pressed='true'],
+.chip[aria-pressed='true'] {
+  background: var(--accent);
+  color: #0f172a;
+  border-color: var(--accent);
+}
+
+.month-list {
+  margin-top: 1.5rem;
+}
+
+.month-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.month-nav h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.totals p {
+  margin: 0.25rem 0;
+}
+
+.day h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.95rem;
+  opacity: 0.8;
+}
+
+.day ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tx-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--panel);
+}
+
+.tx-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.tx-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+  font-size: 0.9rem;
+}
+
+.tx-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.tx-amount.income {
+  color: #86efac;
+}
+
+.tx-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.tx-actions.confirming {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}

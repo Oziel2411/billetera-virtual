@@ -13,7 +13,8 @@ import {
   InvalidEntityError,
   ValidationError,
 } from '../domain';
-import type { ValidationCode } from '../domain';
+import type { AmountParseReason, ValidationCode } from '../domain';
+import type { DraftError } from '../app';
 import { IntegrityError, VaultExistsError } from '../storage';
 
 // Mensajes fijos: nunca se muestra el texto de una excepción desconocida.
@@ -77,4 +78,81 @@ export function unlockErrorMessage(error: unknown): string {
     return 'Frase incorrecta.';
   }
   return dataErrorMessage(error) ?? 'No se pudo desbloquear. Probá de nuevo.';
+}
+
+const AMOUNT_MESSAGES: Record<AmountParseReason | 'zero', string> = {
+  empty: 'Ingresá un monto.',
+  'invalid-chars': 'Usá solo números y una coma para los centavos.',
+  malformed: 'Revisá el monto: por ejemplo 1500 o 1500,50.',
+  ambiguous: 'Usá la coma para los centavos: 12,50.',
+  'bad-grouping': 'Los puntos separan miles de a 3 dígitos: 1.500.',
+  'too-many-decimals': 'Hasta 2 decimales.',
+  'too-large': 'El monto es demasiado grande.',
+  zero: 'El monto tiene que ser mayor a 0.',
+};
+
+/** Error del borrador de carga rápida (monto, categoría o cuenta). */
+export function draftErrorMessage(error: DraftError): string {
+  switch (error.field) {
+    case 'amount':
+      return AMOUNT_MESSAGES[error.reason];
+    case 'category':
+      return 'Elegí una categoría.';
+    case 'account':
+      return 'Elegí una cuenta.';
+    default: {
+      const _exhaustive: never = error;
+      return _exhaustive;
+    }
+  }
+}
+
+const GENERIC_MESSAGES = {
+  save: 'No se pudo guardar. Probá de nuevo.',
+  delete: 'No se pudo borrar. Probá de nuevo.',
+} as const;
+const OTHER_MESSAGES = {
+  save: 'No se pudo guardar el movimiento.',
+  delete: 'No se pudo borrar el movimiento.',
+} as const;
+
+type TransactionAction = 'save' | 'delete';
+
+function validationMessage(code: ValidationCode, action: TransactionAction): string {
+  switch (code) {
+    case 'invalid-amount':
+      return 'El monto no es válido.';
+    case 'invalid-date':
+      return 'La fecha no es válida.';
+    case 'note-too-long':
+      return 'La nota puede tener hasta 200 caracteres.';
+    case 'unknown-account':
+      return 'Esa cuenta ya no existe. Elegí otra.';
+    case 'unknown-category':
+      return 'Esa categoría ya no existe. Elegí otra.';
+    case 'archived-account':
+      return 'Esa cuenta está archivada.';
+    case 'archived-category':
+      return 'Esa categoría está archivada.';
+    case 'currency-mismatch':
+      return 'La moneda no coincide con la de la cuenta.';
+    case 'not-found':
+      return 'Ese movimiento ya no existe.';
+    case 'name-required':
+    case 'name-too-long':
+    case 'duplicate-name':
+    case 'invalid-icon':
+    case 'in-use':
+      return OTHER_MESSAGES[action];
+    default: {
+      const _exhaustive: never = code;
+      return _exhaustive;
+    }
+  }
+}
+
+/** Errores del store al crear o borrar un movimiento. Nunca incluye montos, notas ni `error.message`. */
+export function transactionErrorMessage(error: unknown, action: TransactionAction = 'save'): string {
+  if (error instanceof ValidationError) return validationMessage(error.code, action);
+  return GENERIC_MESSAGES[action];
 }

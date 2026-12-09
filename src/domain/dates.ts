@@ -66,3 +66,51 @@ export function monthOf(date: LocalDate): YearMonth {
   if (isYearMonth(month)) return month;
   throw new InvalidDateError();
 }
+
+const DAY_NAMES = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'] as const;
+const MONTH_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'] as const;
+const MONTH_LONG = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+] as const;
+
+function splitMonth(month: YearMonth): { year: number; month: number } {
+  return { year: parseInt(month.slice(0, 4), 10), month: parseInt(month.slice(5, 7), 10) };
+}
+
+/** Mes desplazado `delta` meses. `null` si sale de 2000-01..2100-12 o si `delta` no es entero. */
+export function shiftMonth(month: YearMonth, delta: number): YearMonth | null {
+  if (!Number.isSafeInteger(delta)) return null;
+  const { year, month: m } = splitMonth(month);
+  const index = year * 12 + (m - 1) + delta;
+  const newYear = Math.floor(index / 12);
+  const newMonth = (index % 12) + 1;
+  if (newYear < MIN_YEAR || newYear > MAX_YEAR) return null;
+  const text = `${String(newYear).padStart(4, '0')}-${String(newMonth).padStart(2, '0')}`;
+  return isYearMonth(text) ? text : null;
+}
+
+/** 'mar 1 dic'. Nombres fijos en el código, sin Intl: no depende del ICU ni de la zona horaria del proceso. */
+export function formatDayLabel(date: LocalDate): string {
+  const year = parseInt(date.slice(0, 4), 10);
+  const month = parseInt(date.slice(5, 7), 10);
+  const day = parseInt(date.slice(8, 10), 10);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return `${DAY_NAMES[weekday] ?? ''} ${String(day)} ${MONTH_SHORT[month - 1] ?? ''}`;
+}
+
+/** 'diciembre 2026'. */
+export function formatMonthLabel(month: YearMonth): string {
+  const { year, month: m } = splitMonth(month);
+  return `${MONTH_LONG[m - 1] ?? ''} ${String(year)}`;
+}
