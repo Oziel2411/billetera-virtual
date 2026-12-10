@@ -18,7 +18,7 @@
 | 3 | Importar en la PC | **Modo consulta:** el backup se descifra en memoria y se muestra en solo lectura. No se escribe nada en la PC, y al cerrar o bloquear no queda nada | Restaurar en la PC (una copia editable) | No hay sincronización: lo que cargaras en la PC nunca llegaría al iPhone, y tendrías dos versiones que se separan sin aviso. El iPhone es la única fuente de verdad (`PLAN.md:8`). Además, el modo consulta funciona en una pestaña común sin instalar nada, y sirve para **probar un backup** sin riesgo |
 | 4 | Importar sobre datos existentes | **Reemplazo total, atómico y con confirmación explícita.** Nunca se mezcla. La confirmación muestra el backup (fecha y cantidades) y lo que hay ahora, y pide marcar "Entiendo que se borran los datos actuales". **Después de restaurar, la frase de ese dispositivo pasa a ser la del backup** | (b) Mezclar por id. (c) Restaurar solo sobre un dispositivo vacío | Para mezclar harían falta fechas de modificación y marcas de borrado, y no existen: un gasto que borraste volvería del backup, y dos versiones del mismo registro no se pueden ordenar. (c) obliga a borrar a mano antes de restaurar, y eso es más peligroso que un reemplazo atómico. La frase cambia porque la bóveda restaurada es la del backup, con su salt y su verificador: es la única forma de escribir exactamente lo que se validó (§3) |
 | 5 | Alcance | Partir en **F8a** (exportar, restaurar y recordatorio: la garantía contra la pérdida de datos) y **F8b** (modo consulta en la PC) | Todo junto | F8a ya es la garantía completa y conviene que salga primero. F8b suma el estado `'viewing'` de la sesión y una prop `readOnly` en `MonthList` y `CardsScreen`, los dos archivos que F4b más está cambiando (§6). Separarla achica el primer cambio y su revisión |
-| 6 | Orden | **Ya, en una sesión aparte y en paralelo con F4b:** `src/backup/` (formato, base64 y errores), `MemoryAdapter`, `replaceVault` y `restoreVault`, con sus tests. **Después de mergear F4b a `main`:** todo lo demás (`backup.ts`, `vault-store.ts`, `session.tsx` y las pantallas) | Todo después de F4b | Esas cuatro piezas no tocan ningún archivo de F4b ni dependen de la v3. El resto sí: `backup.ts` y la sesión usan `exportData` y `markBackup` (en `vault-store.ts`, que es compartido), y los tests de versiones necesitan `DATA_VERSION = 3`. F8a toca seis de los ocho archivos compartidos del §6, así que no puede ir entera en paralelo |
+| 6 | Orden | **Ya, en una sesión aparte y en paralelo con F4b:** `src/backup/` (formato, base64 y errores), `MemoryAdapter`, `replaceVault` y `restoreVault`, con sus tests. **Después de mergear F4b a `main`:** todo lo demás (`backup.ts`, `vault-store.ts`, `session.tsx` y las pantallas) | Todo después de F4b | Esas cuatro piezas no tocan ningún archivo de F4b ni dependen de la v3. El resto sí: `backup.ts` y la sesión usan `exportData` y `markBackup` (en `vault-store.ts`, que es compartido), y los tests de versiones necesitan `DATA_VERSION = 3`. F8a toca cinco de los siete archivos compartidos del §6, así que no puede ir entera en paralelo |
 
 ---
 
@@ -248,7 +248,7 @@ Notas:
 | `src/app/index.ts` | **Compartido.** Exports | F8a |
 | `src/ui/BackupScreen.tsx` (nuevo) | Estado del último backup, Preparar backup, Guardar en Archivos, Descargar el archivo y la entrada a Restaurar | F8a |
 | `src/ui/OpenBackupFlow.tsx` (nuevo) | Elegir el archivo (`<input type="file" accept=".json,application/json">`), la frase (`PassphraseInput`), el resumen y la confirmación. Guardia con `useRef` y `busy`, `try/catch/finally`, y la frase se limpia después del submit, salga bien o mal | F8a |
-| `src/ui/HomeScreen.tsx` | **Compartido.** Botón **Backup** en el encabezado, la vista `'backup'` y el recordatorio. F8b: la variante de solo lectura | F8a y F8b |
+| `src/ui/HomeScreen.tsx` | Botón **Backup** en el encabezado, la vista `'backup'` y el recordatorio. F8b: la variante de solo lectura. F4b no lo toca | F8a y F8b |
 | `src/ui/SetupScreen.tsx`, `UnlockScreen.tsx` | La entrada "Restaurar un backup". F8b: "Ver un backup" | F8a y F8b |
 | `src/ui/InstallScreen.tsx` | "¿Estás en la compu? Abrí un backup en modo consulta" | F8b |
 | `src/ui/App.tsx` | El estado `'viewing'` en el `switch` exhaustivo | F8b |
@@ -276,7 +276,17 @@ Notas:
 
 ## 6. Archivos compartidos con F4b
 
-F4b está en implementación en el checkout principal. **Contrato verificado contra el código de F4b sin commitear (10/12):** `DATA_VERSION = 3`; la fuente de tarjeta trae `installments` (si falta, vale 1; entero de 1 a 72); los registros de F4a sin `installments` se siguen aceptando. **Pendiente de confirmar con esa sesión:** que F4b no agrega colecciones ni campos a `settings`. Si los agregara, cambian la lista de colecciones del §1 y los tests 11 y 14.
+F4b está en implementación en el checkout principal. **Contrato confirmado por la sesión de F4b el 10/12**, contra su código todavía sin commitear:
+- `DATA_VERSION = 3`. Es el único cambio de F4b en `vault-store.ts`.
+- No hay colecciones nuevas: siguen siendo `settings`, `accounts`, `categories`, `cards` y `transactions`.
+- `settings` no tiene campos nuevos. `parseSettings` valida solo `id` y `dataVersion`, y conserva el resto.
+- Formas viejas que `load()` sigue aceptando, y que por lo tanto el backup acepta:
+  - `settings` con `dataVersion` 1 o 2, que se migra a 3;
+  - movimientos de F2 y F3 con `source: { kind: 'account', accountId }`;
+  - compras con tarjeta de F4a sin `installments`, que se leen como 1;
+  - claves desconocidas en la raíz del movimiento y **dentro de `source`**, que se conservan.
+- Las tarjetas no tienen forma vieja: nacieron en F4a. Pero `parseCard` **exige** `overrides` como arreglo, así que un payload no lo puede omitir (test 11).
+- F4b no toca `src/ui/HomeScreen.tsx` ni `src/domain/dates.ts`: no son archivos compartidos.
 
 | Archivo | Qué cambia F4b | Qué cambia F8 |
 |---|---|---|
@@ -285,11 +295,10 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
 | `src/app/index.ts` | Exports de cuotas | Exports de backup |
 | `src/ui/error-messages.ts` y su test | `invalid-installments` | Los mensajes de backup |
 | `src/styles.css` | Clases de cuotas | Clases de Backup y de la confirmación |
-| `src/ui/MonthList.tsx` | Pasa a `monthView`, fila de cuotas, "de otros meses" | Prop `readOnly` (F8b) |
-| `src/ui/CardsScreen.tsx` | "Ver detalle" y "En resúmenes siguientes" | Prop `readOnly` (F8b) |
-| `src/ui/HomeScreen.tsx` | No figura en el plan de F4b (a confirmar) | Botón Backup, recordatorio y modo consulta |
+| `src/ui/MonthList.tsx` | Pasa a `monthView` (con `try/catch`), fila de cuotas, "de otros meses" | Prop `readOnly` (F8b), sobre la versión de F4b |
+| `src/ui/CardsScreen.tsx` | `StatementBlock`, "Ver detalle" y "En resúmenes siguientes" | Prop `readOnly` (F8b), sobre la versión de F4b, incluidos los controles de `StatementBlock` |
 
-**Regla:** F8 toca estos archivos recién después de que F4b esté mergeado en `main`, y la rama de F8 se rebasa sobre `main` antes de empezarlos. F8a toca seis de estas ocho filas; F8b suma `MonthList` y `CardsScreen`.
+**Regla:** F8 toca estos archivos recién después de que F4b esté mergeado en `main`, y la rama de F8 se rebasa sobre `main` antes de empezarlos. F8a toca cinco de estas siete filas; F8b suma `MonthList` y `CardsScreen`.
 
 **Qué puede arrancar ya** (decisión 6): `src/backup/`, `MemoryAdapter`, `replaceVault` y `restoreVault`, con los tests 1 a 7, 12 y 13. No tocan archivos de F4b ni dependen de la v3. `backup.ts`, `session.tsx` y las pantallas nuevas no se cruzan con F4b en los archivos, pero sí en el contrato: usan `exportData` y `markBackup`, y sus tests necesitan `DATA_VERSION = 3`. Por eso esperan al merge.
 
@@ -342,7 +351,7 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
 8. **Ida y vuelta completa** (el test de `PLAN.md:98`):
    - La bóveda tiene la siembra, una cuenta y una categoría nuevas, y una tarjeta con una corrección de fechas.
    - Tiene movimientos con cuenta y con tarjeta, en un pago y en 3 cuotas, en ARS y USD.
-   - Hay una nota con `ñ` y un emoji, una clave desconocida en un movimiento y otra en `settings`, y `lastBackupOn`.
+   - Hay una nota con `ñ` y un emoji, `lastBackupOn`, y claves desconocidas en tres lugares: en la raíz de un movimiento, **dentro de su `source`** y en `settings`.
    - Se exporta, se hace `stageBackup(file, frase)` y `restoreVault` en una base **nueva** (otro `dbName`), y después `load()` con un `VaultStore` nuevo.
    - El snapshot es igual al original (`toStrictEqual`, con cada colección ordenada por id), y `settings` también, con su clave desconocida.
    - Sobre la base nueva, `unlockVault` funciona con la frase, y con otra frase da `WrongPassphraseError`.
@@ -361,8 +370,9 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
     | El payload de otro backup de la misma bóveda | **Se acepta**: es el caso documentado en el §4 |
 11. **Versiones** (payloads armados a mano y cifrados con la clave del test):
     - **v1:** sin `cards` y con movimientos con la forma de F3. Se acepta, el staging queda en `dataVersion: 3` y, después de restaurar, el snapshot tiene `cards: []`.
-    - **v2:** tarjetas y compras con tarjeta **sin** `installments`. Después de restaurar, `installments: 1`.
+    - **v2:** tarjetas (con `overrides: []`) y compras con tarjeta **sin** `installments`. Después de restaurar, `installments: 1`.
     - **v3:** con `installments: 3`.
+    - Una tarjeta sin `overrides`: `CorruptBackupError`, porque `parseCard` lo exige.
     - **v4:** `UnsupportedDataVersionError`, y el destino no cambió.
     - Una entidad que no pasa su parser (un monto de `1.5`): `CorruptBackupError`.
     - Un payload sin `settings`: `CorruptBackupError`, y **no se siembra nada**.
@@ -453,4 +463,4 @@ Los componentes siguen sin tests propios (el entorno es node). La lógica vive e
 5. **Restaurar mientras otra pestaña escribe** (solo en la PC): lo cubre `BroadcastChannel`. Si una pestaña igual llegara a escribir con la clave vieja, la carga siguiente da "datos dañados", y restaurar de nuevo lo arregla, porque `replaceVault` borra todo.
 6. **Memoria:** el backup entero se arma y se descifra en memoria. Con 32 MiB de máximo y unos pocos MB reales, alcanza. Si algún día no alcanzara, se parte el payload, y eso es un `formatVersion` nuevo.
 7. **Cambios futuros de datos:** cada subida de `DATA_VERSION` tiene que agregar a los tests un payload de la versión anterior (§1).
-8. **Contrato de F4b pendiente** (§6): si F4b agrega una colección o un campo a `settings`, el §1 y los tests 11 y 14 se actualizan antes de implementar.
+8. **El contrato de F4b no está commiteado** (§6): se confirmó contra el código en curso. Si cambia antes del merge (una colección nueva o un campo en `settings`), el §1 y los tests 11 y 14 se actualizan antes de implementar.
