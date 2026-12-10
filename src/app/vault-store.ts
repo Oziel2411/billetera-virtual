@@ -6,9 +6,11 @@ import type {
   Card,
   CardDaysInput,
   CardInput,
+  CardPayment,
   Category,
   CategoryInput,
   LocalDate,
+  PaymentInput,
   Transaction,
   TransactionInput,
   YearMonth,
@@ -17,14 +19,15 @@ import { EncryptedRepo, IntegrityError, newId } from '../storage';
 import type { StorageAdapter, WriteOp } from '../storage';
 import { CorruptDataError, UnsupportedDataVersionError } from './errors';
 
-/** 2: tarjetas y compras con tarjeta (F4a). */
-export const DATA_VERSION = 3;
+/** 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c). */
+export const DATA_VERSION = 4;
 
 export interface VaultSnapshot {
   readonly accounts: readonly Account[];
   readonly categories: readonly Category[];
   readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
+  readonly cardPayments: readonly CardPayment[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
 }
@@ -44,6 +47,7 @@ export interface VaultExport {
   readonly categories: readonly Category[];
   readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
+  readonly cardPayments: readonly CardPayment[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
@@ -62,7 +66,14 @@ function parseSettings(value: unknown): VaultSettings {
   return { ...settings, lastBackupOn };
 }
 
-const EMPTY: VaultSnapshot = { accounts: [], categories: [], cards: [], transactions: [], lastBackupOn: null };
+const EMPTY: VaultSnapshot = {
+  accounts: [],
+  categories: [],
+  cards: [],
+  transactions: [],
+  cardPayments: [],
+  lastBackupOn: null,
+};
 
 function replaceById<T extends { readonly id: string }>(items: readonly T[], next: T): T[] {
   return items.map((item) => (item.id === next.id ? next : item));
@@ -102,6 +113,7 @@ export class VaultStore {
   private readonly categories: EncryptedRepo<Category>;
   private readonly cards: EncryptedRepo<Card>;
   private readonly transactions: EncryptedRepo<Transaction>;
+  private readonly cardPayments: EncryptedRepo<CardPayment>;
   private readonly settings: EncryptedRepo<VaultSettings>;
 
   constructor(
@@ -112,6 +124,7 @@ export class VaultStore {
     this.categories = new EncryptedRepo(adapter, key, 'categories', domain.parseCategory);
     this.cards = new EncryptedRepo(adapter, key, 'cards', domain.parseCard);
     this.transactions = new EncryptedRepo(adapter, key, 'transactions', domain.parseTransaction);
+    this.cardPayments = new EncryptedRepo(adapter, key, 'cardPayments', domain.parsePayment);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -143,6 +156,9 @@ export class VaultStore {
     const categories = await this.loadAll('categories', this.categories);
     const cards = await this.loadAll('cards', this.cards);
     const transactions = await this.loadAll('transactions', this.transactions);
+    const cardPayments = await this.loadAll('cardPayments', this.cardPayments);
+    // Invariante: no hay pagos de resumen en una bóveda anterior a la versión 4 (F4c).
+    if (settings.dataVersion < 4 && cardPayments.length > 0) throw new CorruptDataError('cardPayments');
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -160,6 +176,7 @@ export class VaultStore {
       categories,
       cards,
       transactions,
+      cardPayments,
       lastBackupOn: settings.lastBackupOn ?? null,
     };
     this.emit();
@@ -174,8 +191,8 @@ export class VaultStore {
     return this.enqueue(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions } = this.snapshot;
-      return Promise.resolve({ settings, accounts, categories, cards, transactions });
+      const { accounts, categories, cards, transactions, cardPayments } = this.snapshot;
+      return Promise.resolve({ settings, accounts, categories, cards, transactions, cardPayments });
     });
   }
 
@@ -263,6 +280,7 @@ export class VaultStore {
         input,
         this.snapshot.transactions,
         domain.todayIn(now),
+        this.snapshot.cardPayments,
       );
       return this.saveCard(card);
     });
@@ -277,7 +295,7 @@ export class VaultStore {
   deleteCard(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.cards, id);
-      domain.assertCanDeleteCard(id, this.snapshot.transactions);
+      domain.assertCanDeleteCard(id, this.snapshot.transactions, this.snapshot.cardPayments);
       await this.commit([this.cards.prepareDelete(id)], (s) => ({
         ...s,
         cards: removeById(s.cards, id),
@@ -292,6 +310,7 @@ export class VaultStore {
         period,
         closing,
         due,
+        this.snapshot.cardPayments,
       );
       return this.saveCard(card);
     });
@@ -299,8 +318,32 @@ export class VaultStore {
 
   clearStatementDates(cardId: string, period: YearMonth): Promise<Card> {
     return this.enqueue(async () => {
-      const card = domain.clearStatementDates(findOrThrow(this.snapshot.cards, cardId), period);
+      const card = domain.clearStatementDates(
+        findOrThrow(this.snapshot.cards, cardId),
+        period,
+        this.snapshot.cardPayments,
+      );
       return this.saveCard(card);
+    });
+  }
+
+  /** Registra un pago de resumen. No se edita: se borra y se carga de nuevo. */
+  createPayment(input: PaymentInput): Promise<CardPayment> {
+    return this.enqueue(async () => {
+      const payment = domain.createPayment(newId(), input, this.snapshot.cards);
+      const op = await this.cardPayments.preparePut(payment);
+      await this.commit([op], (s) => ({ ...s, cardPayments: [...s.cardPayments, payment] }));
+      return payment;
+    });
+  }
+
+  deletePayment(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.cardPayments, id);
+      await this.commit([this.cardPayments.prepareDelete(id)], (s) => ({
+        ...s,
+        cardPayments: removeById(s.cardPayments, id),
+      }));
     });
   }
 

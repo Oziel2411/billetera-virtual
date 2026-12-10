@@ -74,7 +74,7 @@ describe('chargesOf', () => {
   it('corregir un cierre mueve todas las cuotas', () => {
     const tx = buy('t', '2026-12-29', 900, 3);
     expect(chargesOf(card, tx).map((c) => c.period)).toEqual(['2027-01', '2027-02', '2027-03']);
-    const corrected = setStatementDates(card, ym('2026-12'), '2026-12-30', '2027-01-08');
+    const corrected = setStatementDates(card, ym('2026-12'), '2026-12-30', '2027-01-08', []);
     expect(closingOf(corrected, ym('2026-12'))).toBe('2026-12-30');
     expect(chargesOf(corrected, tx).map((c) => c.period)).toEqual(['2026-12', '2027-01', '2027-02']);
   });

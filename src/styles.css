@@ -477,3 +477,68 @@ input[type='date'] {
   max-width: 100%;
   min-width: 0;
 }
+
+/* F4c: pagos de resumen */
+.statement p {
+  overflow-wrap: anywhere;
+}
+
+.payment-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  padding: 0.5rem;
+  background: var(--bg);
+  border-radius: 0.5rem;
+}
+
+.payment-form .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+
+.payment-form input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--panel);
+}
+
+.payment-form .chip,
+.payment-form .card-actions button {
+  min-height: 44px;
+}
+
+.payment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.payment-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--bg);
+  font-size: 0.9rem;
+}
+
+.payment-list .payment-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.payment-list .payment-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.payment-list button {
+  min-height: 44px;
+}

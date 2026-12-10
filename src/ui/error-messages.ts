@@ -47,6 +47,8 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'invalid-date': 'La fecha no es válida.',
   'invalid-icon': 'El ícono no es válido.',
   'note-too-long': 'La nota es demasiado larga.',
+  'invalid-payment': 'Revisá el pago: montos y cotización mayores a 0.',
+  'statement-paid': 'Ese resumen tiene pagos: borralos antes de cambiar las fechas.',
   'in-use': 'Está en uso: archivalo en lugar de borrarlo.',
   'not-found': 'No se encontró el elemento.',
 };
@@ -196,6 +198,10 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
       return 'El día tiene que estar entre 1 y 31.';
     case 'invalid-statement-dates':
       return 'Fechas no válidas: el cierre va en ese mes o a principios del siguiente, después del cierre anterior y antes del siguiente, y el vencimiento hasta 31 días después del cierre.';
+    case 'invalid-payment':
+      return VALIDATION_MESSAGES['invalid-payment'];
+    case 'statement-paid':
+      return VALIDATION_MESSAGES['statement-paid'];
     case 'not-found':
       return 'Ese movimiento ya no existe.';
     case 'name-required':
@@ -222,7 +228,7 @@ export function cardErrorMessage(error: unknown): string {
   if (error instanceof ValidationError) {
     switch (error.code) {
       case 'in-use':
-        return 'Tiene compras: archivala.';
+        return 'Tiene compras o pagos: archivala.';
       case 'duplicate-name':
         return 'Ya tenés una tarjeta con ese nombre.';
       case 'name-required':
@@ -236,4 +242,10 @@ export function cardErrorMessage(error: unknown): string {
     }
   }
   return 'No se pudo guardar. Probá de nuevo.';
+}
+
+/** Errores del store al registrar o borrar un pago de resumen. Nunca incluye `error.message`. */
+export function paymentErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError && error.code === 'not-found') return 'Ese pago ya no existe.';
+  return cardErrorMessage(error);
 }

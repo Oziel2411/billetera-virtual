@@ -4,6 +4,7 @@ import { dateIn, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import { totalsByCurrency } from './money';
 import type { Currency, Money } from './money';
+import type { CardPayment } from './payment';
 import type { Transaction } from './transaction';
 
 /**
@@ -47,6 +48,41 @@ export function statementFor(card: Card, date: LocalDate): YearMonth | null {
     if (closing !== null && inStatement(date, closing)) return period;
   }
   return null;
+}
+
+export interface StatementBalance {
+  /** Cargos del resumen (con cuotas). */
+  readonly debt: Record<Currency, number>;
+  /** Suma de `appliedMinor` por `debtCurrency`. */
+  readonly paid: Record<Currency, number>;
+  /** `debt − paid`: negativo = saldo a favor. */
+  readonly balance: Record<Currency, number>;
+}
+
+/** Un resumen con algún pago queda fijo: no se corrigen sus fechas. */
+export function isStatementLocked(payments: readonly CardPayment[], cardId: string, period: YearMonth): boolean {
+  return payments.some((payment) => payment.cardId === cardId && payment.statement === period);
+}
+
+/** Deuda, pagado y saldo de un resumen, por moneda. Puede lanzar RangeError si desborda. */
+export function statementBalance(
+  card: Card,
+  transactions: readonly Transaction[],
+  payments: readonly CardPayment[],
+  period: YearMonth,
+): StatementBalance {
+  const debt = statementTotals(card, transactions, period);
+  const items: Money[] = [];
+  for (const payment of payments) {
+    if (payment.cardId !== card.id || payment.statement !== period) continue;
+    items.push({ amountMinor: payment.appliedMinor, currency: payment.debtCurrency });
+  }
+  const paid = totalsByCurrency(items);
+  const balance: Record<Currency, number> = { ARS: debt.ARS - paid.ARS, USD: debt.USD - paid.USD };
+  if (!Number.isSafeInteger(balance.ARS) || !Number.isSafeInteger(balance.USD)) {
+    throw new RangeError('El saldo se sale de los enteros seguros.');
+  }
+  return { debt, paid, balance };
 }
 
 /** Totales por moneda de los cargos (un pago o cuotas) de la tarjeta que caen en `period`. Puede lanzar RangeError si desborda. */

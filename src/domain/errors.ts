@@ -16,6 +16,8 @@ export type ValidationCode =
   | 'invalid-date'
   | 'invalid-icon'
   | 'note-too-long'
+  | 'invalid-payment'
+  | 'statement-paid'
   | 'in-use'
   | 'not-found';
 

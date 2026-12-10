@@ -20,6 +20,7 @@ import {
   cardErrorMessage,
   draftErrorMessage,
   exportErrorMessage,
+  paymentErrorMessage,
   transactionErrorMessage,
   unlockErrorMessage,
 } from './error-messages';
@@ -55,6 +56,8 @@ const CODES: readonly ValidationCode[] = [
   'invalid-date',
   'invalid-icon',
   'note-too-long',
+  'invalid-payment',
+  'statement-paid',
   'in-use',
   'not-found',
 ];
@@ -83,10 +86,27 @@ describe('mensajes de error', () => {
   });
 
   it('los mensajes de tarjetas son propios y no filtran datos', () => {
-    expect(cardErrorMessage(new ValidationError('in-use'))).toBe('Tiene compras: archivala.');
+    expect(cardErrorMessage(new ValidationError('in-use'))).toBe('Tiene compras o pagos: archivala.');
+    expect(cardErrorMessage(new ValidationError('invalid-payment'))).toBe(
+      'Revisá el pago: montos y cotización mayores a 0.',
+    );
+    expect(cardErrorMessage(new ValidationError('statement-paid'))).toBe(
+      'Ese resumen tiene pagos: borralos antes de cambiar las fechas.',
+    );
     expect(cardErrorMessage(new ValidationError('invalid-statement-dates'))).not.toBe(GENERIC);
     expect(cardErrorMessage(new ValidationError('duplicate-name'))).not.toBe(GENERIC);
     expect(cardErrorMessage(new Error('falló con 123456'))).toBe(GENERIC);
+  });
+
+  it('los mensajes de pagos: not-found es propio y el resto delega en tarjetas', () => {
+    expect(paymentErrorMessage(new ValidationError('not-found'))).toBe('Ese pago ya no existe.');
+    expect(paymentErrorMessage(new ValidationError('invalid-payment'))).toBe(
+      cardErrorMessage(new ValidationError('invalid-payment')),
+    );
+    expect(paymentErrorMessage(new ValidationError('unknown-card'))).toBe(
+      cardErrorMessage(new ValidationError('unknown-card')),
+    );
+    expect(paymentErrorMessage(new Error('falló con 123456'))).toBe(GENERIC);
   });
 
   it('un Error cualquiera devuelve el genérico', () => {

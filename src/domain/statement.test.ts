@@ -3,13 +3,15 @@ import {
   closingOf,
   dueOf,
   inStatement,
+  isStatementLocked,
   monthOf,
   parseLocalDate,
   setStatementDates,
+  statementBalance,
   statementFor,
   statementTotals,
 } from './index';
-import type { Card, Currency, Transaction, YearMonth } from './index';
+import type { Card, CardPayment, Currency, Transaction, YearMonth } from './index';
 
 function ym(text: string): YearMonth {
   return monthOf(parseLocalDate(`${text}-01`));
@@ -45,7 +47,7 @@ describe('closingOf / dueOf', () => {
   });
 
   it('una corrección reemplaza a las dos fechas', () => {
-    const card = setStatementDates(mkCard(28, 8), ym('2026-12'), '2026-12-26', '2027-01-06');
+    const card = setStatementDates(mkCard(28, 8), ym('2026-12'), '2026-12-26', '2027-01-06', []);
     expect(closingOf(card, ym('2026-12'))).toBe('2026-12-26');
     expect(dueOf(card, ym('2026-12'))).toBe('2027-01-06');
     expect(closingOf(card, ym('2026-11'))).toBe('2026-11-28');
@@ -65,13 +67,13 @@ describe('statementFor', () => {
   });
 
   it('una corrección dentro de P mueve la frontera', () => {
-    const fixed = setStatementDates(card, ym('2026-12'), '2026-12-14', '2026-12-28');
+    const fixed = setStatementDates(card, ym('2026-12'), '2026-12-14', '2026-12-28', []);
     expect(statementFor(fixed, date('2026-12-14'))).toBe('2026-12');
     expect(statementFor(fixed, date('2026-12-15'))).toBe('2027-01');
   });
 
   it('una corrección el 2 del mes siguiente: la compra del 1/1 va a diciembre y la del 3/1 a enero', () => {
-    const fixed = setStatementDates(mkCard(28, 8), ym('2026-12'), '2027-01-02', '2027-01-12');
+    const fixed = setStatementDates(mkCard(28, 8), ym('2026-12'), '2027-01-02', '2027-01-12', []);
     expect(statementFor(fixed, date('2027-01-01'))).toBe('2026-12');
     expect(statementFor(fixed, date('2027-01-02'))).toBe('2026-12');
     expect(statementFor(fixed, date('2027-01-03'))).toBe('2027-01');
@@ -113,5 +115,65 @@ describe('statementTotals', () => {
     ];
     expect(statementTotals(card, txs, ym('2026-12'))).toStrictEqual({ ARS: 1500, USD: 250 });
     expect(statementTotals(card, txs, ym('2027-01'))).toStrictEqual({ ARS: 9999, USD: 0 });
+  });
+});
+
+describe('statementBalance / isStatementLocked', () => {
+  const card = mkCard(28, 8);
+  const dec = ym('2026-12');
+  const txs = [
+    purchase('1', '2026-12-10', 100_000, 'ARS'),
+    purchase('2', '2026-12-11', 5_000, 'USD'),
+    purchase('3', '2026-11-10', 7_000, 'ARS'), // resumen 2026-11
+  ];
+  function pay(id: string, statement: string, currency: Currency, appliedMinor: number, cardId = 'k1'): CardPayment {
+    return { id, cardId, statement: ym(statement), date: date('2027-01-05'), debtCurrency: currency, appliedMinor };
+  }
+
+  it('sin pagos: el saldo es la deuda', () => {
+    const result = statementBalance(card, txs, [], dec);
+    expect(result.debt).toStrictEqual({ ARS: 100_000, USD: 5_000 });
+    expect(result.paid).toStrictEqual({ ARS: 0, USD: 0 });
+    expect(result.balance).toStrictEqual({ ARS: 100_000, USD: 5_000 });
+  });
+
+  it('un pago parcial', () => {
+    const result = statementBalance(card, txs, [pay('p', '2026-12', 'ARS', 40_000)], dec);
+    expect(result.paid.ARS).toBe(40_000);
+    expect(result.balance).toStrictEqual({ ARS: 60_000, USD: 5_000 });
+  });
+
+  it('un pago total (en dos pagos): saldo 0', () => {
+    const result = statementBalance(card, txs, [pay('a', '2026-12', 'ARS', 40_000), pay('b', '2026-12', 'ARS', 60_000)], dec);
+    expect(result.balance.ARS).toBe(0);
+  });
+
+  it('un pago de más: saldo negativo (a favor)', () => {
+    expect(statementBalance(card, txs, [pay('p', '2026-12', 'ARS', 130_000)], dec).balance.ARS).toBe(-30_000);
+  });
+
+  it('pagos en ARS y en USD, por separado', () => {
+    const result = statementBalance(card, txs, [pay('a', '2026-12', 'ARS', 10_000), pay('b', '2026-12', 'USD', 5_000)], dec);
+    expect(result.paid).toStrictEqual({ ARS: 10_000, USD: 5_000 });
+    expect(result.balance).toStrictEqual({ ARS: 90_000, USD: 0 });
+  });
+
+  it('no mezcla tarjetas ni períodos', () => {
+    const others = [pay('a', '2026-11', 'ARS', 7_000), pay('b', '2026-12', 'ARS', 9_999, 'otra')];
+    expect(statementBalance(card, txs, others, dec).paid).toStrictEqual({ ARS: 0, USD: 0 });
+    expect(statementBalance(card, txs, others, ym('2026-11')).balance.ARS).toBe(0);
+  });
+
+  it('isStatementLocked: solo con pagos de esa tarjeta y ese período', () => {
+    const payments = [pay('a', '2026-12', 'ARS', 1)];
+    expect(isStatementLocked(payments, 'k1', dec)).toBe(true);
+    expect(isStatementLocked(payments, 'k1', ym('2026-11'))).toBe(false);
+    expect(isStatementLocked(payments, 'otra', dec)).toBe(false);
+    expect(isStatementLocked([], 'k1', dec)).toBe(false);
+  });
+
+  it('un desborde lanza RangeError (la UI lo atrapa)', () => {
+    const huge = [pay('a', '2026-12', 'ARS', Number.MAX_SAFE_INTEGER), pay('b', '2026-12', 'ARS', 1)];
+    expect(() => statementBalance(card, txs, huge, dec)).toThrow(RangeError);
   });
 });

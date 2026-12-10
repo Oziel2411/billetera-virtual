@@ -1,22 +1,48 @@
 import { useMemo, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
-import { orderCards } from '../app';
+import { orderCards, previewAmount } from '../app';
 import type { VaultSnapshot, VaultStore } from '../app';
 import {
+  AmountParseError,
+  DOLLAR_TYPES,
   chargesInPeriod,
   closingOf,
   dueOf,
   formatDayLabel,
   formatMoney,
   formatMonthLabel,
+  isLocalDate,
+  isStatementLocked,
+  parseAmountInput,
   pendingAfter,
   shiftMonth,
+  statementBalance,
   statementFor,
-  statementTotals,
   todayIn,
+  usdFromArs,
 } from '../domain';
-import type { Card, Category, Transaction, YearMonth } from '../domain';
-import { cardErrorMessage } from './error-messages';
+import type {
+  Card,
+  CardPayment,
+  Category,
+  Currency,
+  DollarType,
+  PaymentInput,
+  Transaction,
+  YearMonth,
+} from '../domain';
+import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
+
+const DOLLAR_LABELS: Record<DollarType, string> = {
+  oficial: 'Oficial',
+  mep: 'MEP',
+  blue: 'Blue',
+  tarjeta: 'Tarjeta',
+  cripto: 'Cripto',
+  otro: 'Otro',
+};
+
+const DEBT_CURRENCIES: readonly Currency[] = ['ARS', 'USD'];
 
 interface GuardError {
   /** Id de la tarjeta, `'new'` para el alta o `${cardId}:${period}` para la corrección de un resumen. */
@@ -27,7 +53,11 @@ interface GuardError {
 interface Guard {
   readonly busy: boolean;
   readonly error: GuardError | null;
-  readonly run: (target: string, action: () => Promise<unknown>) => Promise<boolean>;
+  readonly run: (
+    target: string,
+    action: () => Promise<unknown>,
+    format?: (error: unknown) => string,
+  ) => Promise<boolean>;
   /** Limpia el error solo si es de ese `target`. */
   readonly clearError: (target: string) => void;
 }
@@ -58,7 +88,11 @@ function useGuardedRun(): Guard {
   const [error, setError] = useState<GuardError | null>(null);
   const runningRef = useRef(false);
 
-  async function run(target: string, action: () => Promise<unknown>): Promise<boolean> {
+  async function run(
+    target: string,
+    action: () => Promise<unknown>,
+    format: (error: unknown) => string = cardErrorMessage,
+  ): Promise<boolean> {
     if (runningRef.current) return false;
     runningRef.current = true;
     setBusy(true);
@@ -67,7 +101,7 @@ function useGuardedRun(): Guard {
       await action();
       return true;
     } catch (e) {
-      setError({ target, message: cardErrorMessage(e) });
+      setError({ target, message: format(e) });
       return false;
     } finally {
       runningRef.current = false;
@@ -88,28 +122,277 @@ interface StatementBlockProps {
   readonly period: YearMonth;
   readonly transactions: readonly Transaction[];
   readonly categories: readonly Category[];
+  readonly payments: readonly CardPayment[];
   readonly store: VaultStore;
   readonly guard: Guard;
 }
 
-function StatementBlock({ title, card, period, transactions, categories, store, guard }: StatementBlockProps) {
+/** Monto en centavos o el mensaje de error: nunca lanza. */
+function readAmount(text: string): { readonly minor: number } | { readonly message: string } {
+  try {
+    const minor = parseAmountInput(text);
+    if (minor === 0) return { message: draftErrorMessage({ field: 'amount', reason: 'zero' }) };
+    return { minor };
+  } catch (error) {
+    if (error instanceof AmountParseError) {
+      return { message: draftErrorMessage({ field: 'amount', reason: error.reason }) };
+    }
+    return { message: 'Revisá el monto.' };
+  }
+}
+
+/** Dólares cancelados (centavos) por pesos y cotización; `null` si algún dato no sirve. Nunca lanza: se usa al renderizar. */
+function previewCancelled(arsText: string, rateText: string): number | null {
+  const ars = previewAmount(arsText);
+  const rate = previewAmount(rateText);
+  if (ars === null || rate === null) return null;
+  try {
+    const usd = usdFromArs(ars, rate);
+    return usd > 0 ? usd : null;
+  } catch {
+    return null;
+  }
+}
+
+/** La moneda con saldo pendiente; si hay de las dos (o de ninguna), ARS. */
+function defaultDebtCurrency(balance: Record<Currency, number> | null): Currency {
+  if (balance !== null && balance.ARS <= 0 && balance.USD > 0) return 'USD';
+  return 'ARS';
+}
+
+interface PaymentFormProps {
+  readonly card: Card;
+  readonly period: YearMonth;
+  readonly target: string;
+  readonly balance: Record<Currency, number> | null;
+  readonly store: VaultStore;
+  readonly guard: Guard;
+  readonly onClose: () => void;
+}
+
+function PaymentForm({ card, period, target, balance, store, guard, onClose }: PaymentFormProps) {
+  const { busy, run, clearError } = guard;
+  const [debtCurrency, setDebtCurrency] = useState<Currency>(() => defaultDebtCurrency(balance));
+  const [paidIn, setPaidIn] = useState<'USD' | 'ARS'>('USD');
+  const [amountText, setAmountText] = useState('');
+  const [rateText, setRateText] = useState('');
+  const [dollarType, setDollarType] = useState<DollarType | null>(null);
+  const [dateText, setDateText] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const payTarget = `${target}:pay`;
+  const inPesos = debtCurrency === 'USD' && paidIn === 'ARS';
+  const cancelled = inPesos ? previewCancelled(amountText, rateText) : null;
+
+  function touch(): void {
+    clearError(payTarget);
+    setFormError(null);
+  }
+
+  function build(): PaymentInput | null {
+    const amount = readAmount(amountText);
+    if ('message' in amount) {
+      setFormError(amount.message);
+      return null;
+    }
+    const date = dateText === '' ? todayIn(new Date()) : dateText;
+    const base = { cardId: card.id, statement: period, date, debtCurrency };
+    if (!inPesos) return { ...base, appliedMinor: amount.minor };
+    const rate = readAmount(rateText);
+    if ('message' in rate) {
+      setFormError(`Cotización: ${rate.message}`);
+      return null;
+    }
+    if (dollarType === null) {
+      setFormError('Elegí el tipo de dólar.');
+      return null;
+    }
+    let applied: number;
+    try {
+      applied = usdFromArs(amount.minor, rate.minor);
+    } catch {
+      setFormError('Revisá el monto y la cotización.');
+      return null;
+    }
+    if (applied < 1) {
+      setFormError('Con ese monto y esa cotización no se cancela ni un centavo de dólar.');
+      return null;
+    }
+    return {
+      ...base,
+      appliedMinor: applied,
+      conversion: { paidArsMinor: amount.minor, rateMinor: rate.minor, dollarType },
+    };
+  }
+
+  async function submit(event: SyntheticEvent): Promise<void> {
+    event.preventDefault();
+    const input = build();
+    if (input === null) return;
+    const ok = await run(payTarget, () => store.createPayment(input), paymentErrorMessage);
+    if (ok) onClose();
+  }
+
+  return (
+    <form className="payment-form" onSubmit={(event) => void submit(event)}>
+      <p className="hint">Registrar un pago de este resumen.</p>
+      <div className="chips" role="group" aria-label="Deuda que se paga">
+        {DEBT_CURRENCIES.map((code) => (
+          <button
+            key={code}
+            type="button"
+            className="chip"
+            aria-pressed={debtCurrency === code}
+            onClick={() => { touch(); setDebtCurrency(code); }}
+          >
+            {code === 'ARS' ? 'Deuda en pesos' : 'Deuda en dólares'}
+          </button>
+        ))}
+      </div>
+      {debtCurrency === 'USD' && (
+        <div className="chips" role="group" aria-label="Pagué en">
+          {(['USD', 'ARS'] as const).map((code) => (
+            <button
+              key={code}
+              type="button"
+              className="chip"
+              aria-pressed={paidIn === code}
+              onClick={() => { touch(); setPaidIn(code); }}
+            >
+              {code === 'USD' ? 'Pagué en dólares' : 'Pagué en pesos'}
+            </button>
+          ))}
+        </div>
+      )}
+      <input
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
+        aria-label={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
+        value={amountText}
+        onChange={(event) => { touch(); setAmountText(event.target.value); }}
+      />
+      {inPesos && (
+        <>
+          <input
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="Cotización (pesos por dólar)"
+            aria-label="Cotización"
+            value={rateText}
+            onChange={(event) => { touch(); setRateText(event.target.value); }}
+          />
+          <div className="chips" role="group" aria-label="Tipo de dólar">
+            {DOLLAR_TYPES.map((type) => (
+              <button
+                key={type}
+                type="button"
+                className="chip"
+                aria-pressed={dollarType === type}
+                onClick={() => { touch(); setDollarType(type); }}
+              >
+                {DOLLAR_LABELS[type]}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            {cancelled === null
+              ? 'Escribí los pesos y la cotización para ver los dólares cancelados.'
+              : `= ${formatMoney({ amountMinor: cancelled, currency: 'USD' })} cancelados`}
+          </p>
+        </>
+      )}
+      <label className="field">
+        Fecha del pago
+        <input
+          type="date"
+          aria-label="Fecha del pago"
+          value={dateText === '' ? todayIn(new Date()) : dateText}
+          onChange={(event) => { touch(); setDateText(isLocalDate(event.target.value) ? event.target.value : ''); }}
+        />
+      </label>
+      {formError !== null && (
+        <p className="error" role="alert">
+          {formError}
+        </p>
+      )}
+      <ErrorLine guard={guard} target={payTarget} />
+      <div className="card-actions">
+        <button type="submit" disabled={busy}>
+          Guardar pago
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={onClose}>
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Una línea por moneda: "Debés · Pagado · Saldo", "A favor" o "Pagado". */
+function BalanceLine({ currency, debt, paid }: { readonly currency: Currency; readonly debt: number; readonly paid: number }) {
+  const balance = debt - paid;
+  if (paid === 0) return <p>{formatMoney({ amountMinor: debt, currency })}</p>;
+  const owed = `Debés ${formatMoney({ amountMinor: debt, currency })}`;
+  if (balance === 0) {
+    return (
+      <p>
+        {owed} · <strong>Pagado</strong>
+      </p>
+    );
+  }
+  return (
+    <p>
+      {owed} · Pagado {formatMoney({ amountMinor: paid, currency })} ·{' '}
+      {balance > 0 ? (
+        <strong>Saldo {formatMoney({ amountMinor: balance, currency })}</strong>
+      ) : (
+        <strong>A favor {formatMoney({ amountMinor: -balance, currency })}</strong>
+      )}
+    </p>
+  );
+}
+
+function paymentText(payment: CardPayment): string {
+  const applied = formatMoney({ amountMinor: payment.appliedMinor, currency: payment.debtCurrency });
+  const conversion = payment.conversion;
+  if (conversion === undefined) return applied;
+  const paid = formatMoney({ amountMinor: conversion.paidArsMinor, currency: 'ARS' });
+  const rate = formatMoney({ amountMinor: conversion.rateMinor, currency: 'ARS' });
+  return `${applied} (pagaste ${paid} a ${rate}, ${DOLLAR_LABELS[conversion.dollarType]})`;
+}
+
+function StatementBlock({ title, card, period, transactions, categories, payments, store, guard }: StatementBlockProps) {
   const { busy, run, clearError } = guard;
   const target = `${card.id}:${period}`;
   const [editing, setEditing] = useState(false);
   const [closingText, setClosingText] = useState('');
   const [dueText, setDueText] = useState('');
   const [showDetail, setShowDetail] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   const closing = closingOf(card, period);
   const due = dueOf(card, period);
   const corrected = card.overrides.some((item) => item.period === period);
-  const totals = useMemo(() => {
+  const balance = useMemo(() => {
     try {
-      return statementTotals(card, transactions, period);
+      return statementBalance(card, transactions, payments, period);
     } catch {
       return null; // desborde: se muestra "Total no disponible"
     }
-  }, [card, transactions, period]);
+  }, [card, transactions, payments, period]);
+  const own = useMemo(
+    () =>
+      payments
+        .filter((payment) => payment.cardId === card.id && payment.statement === period)
+        .sort((a, b) => (a.date === b.date ? a.id.localeCompare(b.id) : a.date < b.date ? -1 : 1)),
+    [payments, card.id, period],
+  );
+  const nextPeriod = shiftMonth(period, 1);
+  const ownPaid = isStatementLocked(payments, card.id, period);
+  const locked = ownPaid || (nextPeriod !== null && isStatementLocked(payments, card.id, nextPeriod));
 
   const charges = useMemo(() => {
     if (!showDetail) return [];
@@ -151,13 +434,76 @@ function StatementBlock({ title, card, period, transactions, categories, store, 
         Cierra {closing === null ? '—' : formatDayLabel(closing)} · vence {due === null ? '—' : formatDayLabel(due)}
         {corrected ? ' · corregido' : ''}
       </p>
-      {totals === null ? (
+      {balance === null ? (
         <p>Total no disponible</p>
       ) : (
         <>
-          <p>{formatMoney({ amountMinor: totals.ARS, currency: 'ARS' })}</p>
-          {totals.USD !== 0 && <p>{formatMoney({ amountMinor: totals.USD, currency: 'USD' })}</p>}
+          <BalanceLine currency="ARS" debt={balance.debt.ARS} paid={balance.paid.ARS} />
+          {(balance.debt.USD !== 0 || balance.paid.USD !== 0) && (
+            <BalanceLine currency="USD" debt={balance.debt.USD} paid={balance.paid.USD} />
+          )}
         </>
+      )}
+      {own.length > 0 && (
+        <ul className="payment-list">
+          {own.map((payment) => (
+            <li key={payment.id}>
+              <span className="payment-main">
+                <span>{paymentText(payment)}</span>
+                <span className="hint">Pago del {formatDayLabel(payment.date)}</span>
+              </span>
+              {confirmingDelete === payment.id ? (
+                <span className="payment-actions">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      void run(target, () => store.deletePayment(payment.id), paymentErrorMessage).then(() => {
+                        setConfirmingDelete(null);
+                      });
+                    }}
+                  >
+                    Sí, borrar
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => { setConfirmingDelete(null); }}
+                  >
+                    No
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => { setConfirmingDelete(payment.id); }}
+                >
+                  Borrar
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {paying ? (
+        <PaymentForm
+          card={card}
+          period={period}
+          target={target}
+          balance={balance === null ? null : balance.balance}
+          store={store}
+          guard={guard}
+          onClose={() => { setPaying(false); }}
+        />
+      ) : (
+        <div className="card-actions">
+          <button type="button" onClick={() => { setPaying(true); }}>
+            Registrar pago
+          </button>
+        </div>
       )}
       <div className="card-actions">
         <button
@@ -196,7 +542,12 @@ function StatementBlock({ title, card, period, transactions, categories, store, 
         </div>
       )}
       <ErrorLine guard={guard} target={target} />
-      {editing ? (
+      {locked && (
+        <p className="hint" id={`lock-${target}`}>
+          {ownPaid ? '🔒 Fechas fijas: tiene pagos' : '🔒 Fechas fijas: el resumen siguiente tiene pagos'}
+        </p>
+      )}
+      {editing && !locked ? (
         <div className="card-edit">
           <label className="field">
             Cierre
@@ -232,7 +583,13 @@ function StatementBlock({ title, card, period, transactions, categories, store, 
         </div>
       ) : (
         <div className="card-actions">
-          <button type="button" className="secondary" onClick={startEditing}>
+          <button
+            type="button"
+            className="secondary"
+            disabled={locked}
+            aria-describedby={locked ? `lock-${target}` : undefined}
+            onClick={startEditing}
+          >
             Corregir fechas
           </button>
         </div>
@@ -245,11 +602,12 @@ interface CardPanelProps {
   readonly card: Card;
   readonly transactions: readonly Transaction[];
   readonly categories: readonly Category[];
+  readonly payments: readonly CardPayment[];
   readonly store: VaultStore;
   readonly guard: Guard;
 }
 
-function CardPanel({ card, transactions, categories, store, guard }: CardPanelProps) {
+function CardPanel({ card, transactions, categories, payments, store, guard }: CardPanelProps) {
   const { busy, run, clearError } = guard;
   const [editing, setEditing] = useState(false);
   const [nameText, setNameText] = useState('');
@@ -315,6 +673,7 @@ function CardPanel({ card, transactions, categories, store, guard }: CardPanelPr
           period={open}
           transactions={transactions}
           categories={categories}
+          payments={payments}
           store={store}
           guard={guard}
         />
@@ -326,6 +685,7 @@ function CardPanel({ card, transactions, categories, store, guard }: CardPanelPr
           period={next}
           transactions={transactions}
           categories={categories}
+          payments={payments}
           store={store}
           guard={guard}
         />
@@ -337,6 +697,7 @@ function CardPanel({ card, transactions, categories, store, guard }: CardPanelPr
           period={lastClosed}
           transactions={transactions}
           categories={categories}
+          payments={payments}
           store={store}
           guard={guard}
         />
@@ -505,6 +866,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
           card={card}
           transactions={snapshot.transactions}
           categories={snapshot.categories}
+          payments={snapshot.cardPayments}
           store={store}
           guard={guard}
         />

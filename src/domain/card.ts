@@ -1,7 +1,8 @@
 import { addDays, compareDates, isLocalDate, isYearMonth, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import { ValidationError } from './errors';
-import { closingOf, dueOf, statementFor } from './statement';
+import type { CardPayment } from './payment';
+import { closingOf, dueOf, isStatementLocked, statementFor } from './statement';
 import type { Transaction } from './transaction';
 import {
   InvalidEntityError,
@@ -110,10 +111,31 @@ export function archiveCard(card: Card): Card {
   return { ...card, archived: true };
 }
 
-/** Una tarjeta referenciada por compras no se borra: se archiva. Las compras con cuenta no cuentan. */
-export function assertCanDeleteCard(id: string, transactions: readonly Transaction[]): void {
-  if (transactions.some((tx) => tx.source.kind === 'card' && tx.source.cardId === id)) {
+/**
+ * Una tarjeta referenciada por compras o por pagos no se borra: se archiva. Las compras con cuenta
+ * no cuentan.
+ */
+export function assertCanDeleteCard(
+  id: string,
+  transactions: readonly Transaction[],
+  payments: readonly CardPayment[],
+): void {
+  if (
+    transactions.some((tx) => tx.source.kind === 'card' && tx.source.cardId === id) ||
+    payments.some((payment) => payment.cardId === id)
+  ) {
     throw new ValidationError('in-use');
+  }
+}
+
+/** Mover el cierre de `period` cambia lo que entra en `period` y en el siguiente: si alguno tiene pagos, queda fijo. */
+function assertDatesNotPaid(card: Card, period: YearMonth, payments: readonly CardPayment[]): void {
+  const after = shiftMonth(period, 1);
+  if (
+    isStatementLocked(payments, card.id, period) ||
+    (after !== null && isStatementLocked(payments, card.id, after))
+  ) {
+    throw new ValidationError('statement-paid');
   }
 }
 
@@ -140,16 +162,18 @@ function sortedOverrides(overrides: readonly StatementDates[]): StatementDates[]
 /**
  * Corrige a mano las fechas de un resumen. El cierre tiene que caer en `period` o en los días 1 a 10 del mes
  * siguiente; el vencimiento, después del cierre y hasta 31 días después. Los cierres corregidos tienen que
- * quedar estrictamente crecientes.
+ * quedar estrictamente crecientes. Si `period` o el siguiente tienen pagos: `statement-paid`.
  */
 export function setStatementDates(
   card: Card,
   period: YearMonth,
   rawClosing: string,
   rawDue: string,
+  payments: readonly CardPayment[],
 ): Card {
   if (!isLocalDate(rawClosing) || !isLocalDate(rawDue)) throw new ValidationError('invalid-date');
   if (shiftMonth(period, 0) === null) throw new ValidationError('invalid-statement-dates');
+  assertDatesNotPaid(card, period, payments);
   const closing = rawClosing;
   const due = rawDue;
 
@@ -178,7 +202,8 @@ export function setStatementDates(
 }
 
 /** Quita la corrección de un resumen. Se rechaza si deja cierres no crecientes. */
-export function clearStatementDates(card: Card, period: YearMonth): Card {
+export function clearStatementDates(card: Card, period: YearMonth, payments: readonly CardPayment[]): Card {
+  assertDatesNotPaid(card, period, payments);
   const next: Card = { ...card, overrides: card.overrides.filter((item) => item.period !== period) };
   assertIncreasingClosings(next);
   return next;
@@ -193,11 +218,18 @@ export function setCardDays(
   input: CardDaysInput,
   transactions: readonly Transaction[],
   today: LocalDate,
+  payments: readonly CardPayment[],
 ): Card {
   assertDay(input.closingDay);
   assertDay(input.dueDay);
 
   const open = statementFor(card, today);
+  // Cambiar los días mueve el resumen abierto y los siguientes: si alguno tiene pagos, queda fijo.
+  // Sin resumen abierto (después de 2100) no se sabe qué se movería: cualquier pago bloquea.
+  const paidFromOpen = payments.some(
+    (payment) => payment.cardId === card.id && (open === null || payment.statement >= open),
+  );
+  if (paidFromOpen) throw new ValidationError('statement-paid');
   let first: LocalDate | null = null;
   for (const tx of transactions) {
     if (tx.source.kind !== 'card' || tx.source.cardId !== card.id) continue;

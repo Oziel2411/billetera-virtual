@@ -49,7 +49,18 @@ export { groupByDay, monthTotals, monthView, transactionsOfMonth } from './queri
 export type { DayGroup, DayRows, MonthRow, MonthTotals, MonthView } from './queries';
 export { chargesInPeriod, chargesOf, installmentAmounts, pendingAfter } from './charges';
 export type { Charge } from './charges';
-export { closingOf, dueOf, inStatement, statementFor, statementTotals } from './statement';
+export {
+  closingOf,
+  dueOf,
+  inStatement,
+  isStatementLocked,
+  statementBalance,
+  statementFor,
+  statementTotals,
+} from './statement';
+export type { StatementBalance } from './statement';
+export { DOLLAR_TYPES, createPayment, parsePayment, usdFromArs } from './payment';
+export type { CardPayment, DollarType, PaymentConversion, PaymentInput } from './payment';
 export { MAX_INSTALLMENTS, createTransaction, parseTransaction, updateTransaction } from './transaction';
 export type { Transaction, TransactionContext, TransactionInput, TransactionSource } from './transaction';
 export {

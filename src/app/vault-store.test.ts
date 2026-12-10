@@ -339,7 +339,7 @@ describe('VaultStore: escrituras', () => {
   });
 });
 
-describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
+describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
   const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
   const visa = { name: 'Visa Galicia', closingDay: 28, dueDay: 8 };
 
@@ -353,6 +353,7 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
       categories: sort(snapshot.categories),
       cards: sort(snapshot.cards),
       transactions: sort(snapshot.transactions),
+      cardPayments: sort(snapshot.cardPayments),
     };
   };
 
@@ -363,14 +364,15 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
   }
 
-  it('una bóveda nueva siembra dataVersion 3 y los mismos 19 registros', async () => {
+  it('una bóveda nueva siembra dataVersion 4 y los mismos 19 registros', async () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
     expect(await adapter.countRecords()).toBe(19);
     expect(store.getSnapshot().cards).toStrictEqual([]);
-    expect(DATA_VERSION).toBe(3);
-    expect((await readSettings(adapter))['dataVersion']).toBe(3);
+    expect(store.getSnapshot().cardPayments).toStrictEqual([]);
+    expect(DATA_VERSION).toBe(4);
+    expect((await readSettings(adapter))['dataVersion']).toBe(4);
   });
 
   it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {
@@ -470,7 +472,7 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     );
   });
 
-  it('una bóveda v2 con compras de F4a (sin installments) carga con 1, migra a v3 y conserva claves desconocidas', async () => {
+  it('una bóveda v2 con compras de F4a (sin installments) carga con 1, migra a v4 y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     const seeded = new VaultStore(adapter, key);
     await seeded.load();
@@ -497,7 +499,7 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
       installments: 1,
     });
     const after = await readSettings(adapter);
-    expect(after['dataVersion']).toBe(3);
+    expect(after['dataVersion']).toBe(4);
     expect(after['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
@@ -520,7 +522,7 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     });
   }
 
-  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v3 conservando claves', async () => {
+  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v4 conservando claves', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     expect((await readSettings(adapter))['dataVersion']).toBe(1);
@@ -532,12 +534,12 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     expect(store.getSnapshot().cards).toStrictEqual([]);
 
     const settings = await readSettings(adapter);
-    expect(settings['dataVersion']).toBe(3);
+    expect(settings['dataVersion']).toBe(4);
     expect(settings['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
 
-  it('si la migración falla, load lanza y settings sigue en v1 (nada de v3 en disco)', async () => {
+  it('si la migración falla, load lanza y settings sigue en v1 (nada de v4 en disco)', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     const flaky = new FlakyAdapter(reopen(name));
@@ -546,6 +548,159 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     await expect(store.load()).rejects.toThrow('falla simulada');
     expect(store.getSnapshot().cards).toStrictEqual([]);
     expect((await readSettings(adapter))['dataVersion']).toBe(1);
+  });
+
+  const cardSource = (cardId: string) => ({ kind: 'card', cardId, installments: 1 }) as const;
+
+  it('ida y vuelta: crear y borrar pagos en ARS, en USD y en pesos de una deuda en USD', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    const base = { cardId: card.id, statement: '2026-12', date: '2027-01-05' };
+    const inArs = await store.createPayment({ ...base, debtCurrency: 'ARS', appliedMinor: 150_000 });
+    await expectRoundTrip(store, name);
+    const inUsd = await store.createPayment({ ...base, debtCurrency: 'USD', appliedMinor: 2_500 });
+    const inPesos = await store.createPayment({
+      ...base,
+      debtCurrency: 'USD',
+      appliedMinor: 10_000,
+      conversion: { paidArsMinor: 12_345_000, rateMinor: 123_450, dollarType: 'mep' },
+    });
+    await expectRoundTrip(store, name);
+
+    const reloaded = new VaultStore(reopen(name), key);
+    await reloaded.load();
+    const payments = byId(reloaded.getSnapshot()).cardPayments;
+    expect(payments).toHaveLength(3);
+    expect(payments).toStrictEqual(byId(store.getSnapshot()).cardPayments);
+    expect(payments.find((p) => p.id === inArs.id)).toStrictEqual(inArs);
+    expect(payments.find((p) => p.id === inUsd.id)?.conversion).toBeUndefined();
+    expect(payments.find((p) => p.id === inPesos.id)?.conversion).toStrictEqual({
+      paidArsMinor: 12_345_000,
+      rateMinor: 123_450,
+      dollarType: 'mep',
+    });
+
+    await store.deletePayment(inUsd.id);
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cardPayments.map((p) => p.id).sort()).toStrictEqual([inArs.id, inPesos.id].sort());
+    await store.deletePayment(inArs.id);
+    await store.deletePayment(inPesos.id);
+    await expectRoundTrip(store, name);
+    expect(store.getSnapshot().cardPayments).toHaveLength(0);
+    expect(await codeOf(store.deletePayment(inArs.id))).toBe('not-found');
+  });
+
+  it('un pago inválido o de una tarjeta inexistente no escribe nada', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    const input = { cardId: card.id, statement: '2026-12', date: '2027-01-05', debtCurrency: 'ARS', appliedMinor: 100 } as const;
+    expect(await codeOf(store.createPayment({ ...input, appliedMinor: 0 }))).toBe('invalid-payment');
+    expect(await codeOf(store.createPayment({ ...input, cardId: 'no-existe' }))).toBe('unknown-card');
+    expect(store.getSnapshot().cardPayments).toHaveLength(0);
+    await expectRoundTrip(store, name);
+  });
+
+  it('con pagos: la tarjeta no se borra (se archiva) y el resumen queda fijo', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    await store.createTransaction({ ...baseInput, source: cardSource(card.id), date: '2026-12-10' });
+    const payment = await store.createPayment({
+      cardId: card.id,
+      statement: '2026-12',
+      date: '2027-01-05',
+      debtCurrency: 'ARS',
+      appliedMinor: 100,
+    });
+    expect(await codeOf(store.setStatementDates(card.id, ym('2026-12'), '2027-01-02', '2027-01-12'))).toBe('statement-paid');
+    expect(await codeOf(store.setStatementDates(card.id, ym('2026-11'), '2026-11-27', '2026-12-07'))).toBe('statement-paid');
+    expect(await codeOf(store.clearStatementDates(card.id, ym('2026-12')))).toBe('statement-paid');
+    expect(await codeOf(store.setCardDays(card.id, { closingDay: 5, dueDay: 15 }, new Date('2026-12-10T12:00:00Z')))).toBe('statement-paid');
+    expect(await codeOf(store.deleteCard(card.id))).toBe('in-use');
+    await store.archiveCard(card.id);
+    // Con la tarjeta archivada todavía se puede registrar un pago.
+    await store.createPayment({ cardId: card.id, statement: '2026-12', date: '2027-01-06', debtCurrency: 'ARS', appliedMinor: 50 });
+
+    await store.deletePayment(payment.id);
+    expect(await codeOf(store.setStatementDates(card.id, ym('2026-12'), '2027-01-02', '2027-01-12'))).toBe('statement-paid');
+    expect(store.getSnapshot().cardPayments).toHaveLength(1);
+    await expectRoundTrip(store, name);
+  });
+
+  it('una bóveda v3 (sin cardPayments) carga, migra a v4 y conserva claves desconocidas', async () => {
+    const { adapter, name } = freshDb();
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    const card = await seeded.createCard(visa);
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 3, futuro: { x: 1 } });
+    expect((await readSettings(adapter))['dataVersion']).toBe(3);
+
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().cardPayments).toStrictEqual([]);
+    expect(store.getSnapshot().cards[0]?.id).toBe(card.id);
+    const after = await readSettings(adapter);
+    expect(after['dataVersion']).toBe(4);
+    expect(after['futuro']).toStrictEqual({ x: 1 });
+    await expectRoundTrip(store, name);
+    await store.createPayment({ cardId: card.id, statement: '2026-12', date: '2027-01-05', debtCurrency: 'ARS', appliedMinor: 100 });
+    await expectRoundTrip(store, name);
+  });
+
+  it('invariante: pagos guardados con dataVersion menor que 4 -> CorruptDataError', async () => {
+    const { adapter, name } = freshDb();
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    const card = await seeded.createCard(visa);
+    await seeded.createPayment({ cardId: card.id, statement: '2026-12', date: '2027-01-05', debtCurrency: 'ARS', appliedMinor: 100 });
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 3 });
+    const store = new VaultStore(reopen(name), key);
+    await expect(store.load()).rejects.toBeInstanceOf(CorruptDataError);
+    expect((await readSettings(adapter))['dataVersion']).toBe(3);
+  });
+
+  it('un pago guardado con forma inválida -> CorruptDataError y no se borra nada', async () => {
+    const { adapter, name } = freshDb();
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    await anyRepo(adapter, 'cardPayments').put({ id: '77777777-7777-4777-8777-777777777777', cardId: 'x', appliedMinor: 0 });
+    const before = await adapter.countRecords();
+    const store = new VaultStore(reopen(name), key);
+    await expect(store.load()).rejects.toBeInstanceOf(CorruptDataError);
+    expect(await adapter.countRecords()).toBe(before);
+  });
+
+  it('en la base cruda no aparecen el nombre de la tarjeta ni los montos de un pago', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard({ name: 'Naranja Secreta', closingDay: 10, dueDay: 20 });
+    await store.createPayment({
+      cardId: card.id,
+      statement: '2026-12',
+      date: '2027-01-05',
+      debtCurrency: 'USD',
+      appliedMinor: 4_815_162,
+      conversion: { paidArsMinor: 4_815_162_342, rateMinor: 98_765, dollarType: 'blue' },
+    });
+    const raw = new Dexie(name);
+    await raw.open();
+    try {
+      const rows = await raw.table<Record<string, unknown>>('records').toArray();
+      expect(rows).toHaveLength(21);
+      const json = JSON.stringify(rows);
+      for (const secret of ['Naranja', '4815162', '98765']) {
+        expect(json).not.toContain(secret);
+      }
+      expect(rows.some((row) => row['store'] === 'cardPayments')).toBe(true);
+    } finally {
+      raw.close();
+    }
   });
 
   it('en la base cruda no aparece el nombre de una tarjeta', async () => {

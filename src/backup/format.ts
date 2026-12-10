@@ -34,7 +34,14 @@ const PAYLOAD_KEYS = ['kind', 'dataVersion', 'exportedOn', 'collections', 'pad']
  * `REQUIRED_SINCE`, y el compilador marca el resto (`sealBackup`). Ninguna se llama `backup`: el
  * nombre queda reservado para el AAD del payload.
  */
-export const BACKUP_COLLECTIONS = ['settings', 'accounts', 'categories', 'cards', 'transactions'] as const;
+export const BACKUP_COLLECTIONS = [
+  'settings',
+  'accounts',
+  'categories',
+  'cards',
+  'transactions',
+  'cardPayments',
+] as const;
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
 
 /** `dataVersion` desde la que cada colección es obligatoria. Antes es opcional. */
@@ -44,6 +51,7 @@ const REQUIRED_SINCE: Record<BackupCollection, number> = {
   categories: 1,
   cards: 2, // F4a
   transactions: 1,
+  cardPayments: 4, // F4c
 };
 
 /**
