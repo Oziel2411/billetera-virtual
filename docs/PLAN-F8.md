@@ -115,7 +115,11 @@ Home → **Backup** → pantalla Backup:
   - con `'never'`: "Todavía no hiciste ningún backup. Si el iPhone borra los datos, no hay forma de recuperarlos." y el botón **Hacer backup**;
   - con `'due'`: "Tu último backup es del mar 2 dic. Hacé uno nuevo." y el botón **Hacer backup**;
   - el aviso de `persistence === 'denied'` queda como está.
-- Al restaurar, `lastBackupOn` queda como venía en el backup. El aviso puede aparecer enseguida, y está bien: los datos ahora son los de ese día.
+- Al restaurar, `lastBackupOn` pasa a ser el `exportedOn` del backup restaurado: ese archivo existe y es un backup válido de exactamente esos datos. Sin este cambio, el backup trae la fecha del backup *anterior* (se marca después de compartir), y Home diría "Todavía no hiciste ningún backup" justo después de restaurar uno. Cambio aprobado por el usuario el 10/12, después de F8a.
+  - Es una escritura aparte, después de restaurar y de abrir la bóveda (y antes de mostrar Home): no cambia los registros validados, que se escriben tal cual.
+  - Solo avanza la fecha, nunca la atrasa, y nunca pasa de hoy (`restoredBackupDate`).
+  - Si esa escritura falla, se ignora: el aviso sigue, como con `markBackupShared`.
+  - Si el backup tiene más de 7 días, el aviso aparece igual, como corresponde.
 
 ---
 

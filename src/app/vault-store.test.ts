@@ -770,6 +770,18 @@ describe('VaultStore: lastBackupOn (F8a)', () => {
     expect((await other.exportData()).settings.lastBackupOn).toBe('2026-12-02');
   });
 
+  it('markBackupOn guarda la fecha dada, y otro VaultStore la lee', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    await store.markBackupOn(parseLocalDate('2026-11-28'));
+    expect(store.getSnapshot().lastBackupOn).toBe('2026-11-28');
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(other.getSnapshot().lastBackupOn).toBe('2026-11-28');
+    expect((await readSettings(adapter))['dataVersion']).toBe(DATA_VERSION);
+  });
+
   it('markBackup conserva las claves desconocidas de settings', async () => {
     const { adapter, name } = freshDb();
     await new VaultStore(adapter, key).load();
