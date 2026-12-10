@@ -14,11 +14,11 @@
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
 | 1 | Frase del backup | **La misma frase de la bóveda, reusando su clave y su salt.** Exportar no pide la frase. Abrir o restaurar el backup, sí | (b) La misma frase, pero pedida en cada backup y derivada con un salt nuevo. (c) Una frase propia del backup | El riesgo número uno es olvidar una frase (`PLAN.md:109`). Con (c) hay dos frases, y la del backup se usa tan poco que se olvida: te enterás el día que la necesitás. (b) no suma seguridad real: si alguien adivina la frase, abre la bóveda y todos los backups, cualquiera sea el salt. Lo único que agrega es tipear la frase y esperar ~1 s de PBKDF2 en cada backup, y eso desalienta el hábito semanal. Consecuencia: un backup se abre con la frase que tenía la bóveda el día en que se hizo |
-| 2 | Formato y versiones | **Un `.json` con un sobre mínimo en claro** (`format`, `formatVersion`, KDF con su salt, verificador y payload). **Todo lo demás va cifrado en un único payload**, incluido `dataVersion`. Hay dos versiones independientes: `formatVersion` (el sobre) y `dataVersion` (los datos, adentro del payload) | (b) Copiar los registros cifrados de IndexedDB tal como están. (c) Un formato binario propio | (b) deja en claro el nombre de cada colección, cuántos registros tiene, sus ids y el tamaño de cada uno: alcanza para estimar cuántos gastos cargás por mes. (c) no gana nada para unos pocos MB y es más difícil de inspeccionar y de testear. `.json` es lo que ya dice `PLAN.md:27`, y es un tipo que iOS sabe guardar en Archivos |
+| 2 | Formato y versiones | **Un `.json` con un sobre mínimo en claro** (`format`, `formatVersion`, KDF con su salt, verificador y payload). **Todo lo demás va cifrado en un único payload**, incluido `dataVersion`. Hay dos versiones independientes: `formatVersion` (el sobre) y `dataVersion` (los datos, adentro del payload) | (b) Copiar los registros cifrados de IndexedDB tal como están. (c) Un formato binario propio | (b) deja en claro el nombre de cada colección, cuántos registros tiene, sus ids y el tamaño de cada uno: alcanza para estimar cuántos gastos cargás por mes. (c) no gana nada para unos pocos MB y es más difícil de inspeccionar y de testear. `.json` es lo que ya dice `PLAN.md:27`, y es un tipo que iOS debería poder guardar en Archivos (se verifica en el paso 1 de la checklist, §8) |
 | 3 | Importar en la PC | **Modo consulta:** el backup se descifra en memoria y se muestra en solo lectura. No se escribe nada en la PC, y al cerrar o bloquear no queda nada | Restaurar en la PC (una copia editable) | No hay sincronización: lo que cargaras en la PC nunca llegaría al iPhone, y tendrías dos versiones que se separan sin aviso. El iPhone es la única fuente de verdad (`PLAN.md:8`). Además, el modo consulta funciona en una pestaña común sin instalar nada, y sirve para **probar un backup** sin riesgo |
 | 4 | Importar sobre datos existentes | **Reemplazo total, atómico y con confirmación explícita.** Nunca se mezcla. La confirmación muestra el backup (fecha y cantidades) y lo que hay ahora, y pide marcar "Entiendo que se borran los datos actuales". **Después de restaurar, la frase de ese dispositivo pasa a ser la del backup** | (b) Mezclar por id. (c) Restaurar solo sobre un dispositivo vacío | Para mezclar harían falta fechas de modificación y marcas de borrado, y no existen: un gasto que borraste volvería del backup, y dos versiones del mismo registro no se pueden ordenar. (c) obliga a borrar a mano antes de restaurar, y eso es más peligroso que un reemplazo atómico. La frase cambia porque la bóveda restaurada es la del backup, con su salt y su verificador: es la única forma de escribir exactamente lo que se validó (§3) |
-| 5 | Alcance | Partir en **F8a** (exportar, restaurar y recordatorio: la garantía contra la pérdida de datos) y **F8b** (modo consulta en la PC) | Todo junto | F8a casi no toca archivos de F4b. F8b necesita una prop `readOnly` en `MonthList` y `CardsScreen`, que son justo los archivos que F4b está cambiando (§6) |
-| 6 | Orden | Lo que no comparte archivos con F4b (§6) se implementa **ya, en una sesión aparte**, en paralelo con F4b. El resto, después de mergear F4b a `main` | Todo después de F4b | Adelanta la garantía sin pisar el trabajo de F4b. Mientras tanto, cada cambio de formato (v2, v3) sigue sin forma de restaurar |
+| 5 | Alcance | Partir en **F8a** (exportar, restaurar y recordatorio: la garantía contra la pérdida de datos) y **F8b** (modo consulta en la PC) | Todo junto | F8a ya es la garantía completa y conviene que salga primero. F8b suma el estado `'viewing'` de la sesión y una prop `readOnly` en `MonthList` y `CardsScreen`, los dos archivos que F4b más está cambiando (§6). Separarla achica el primer cambio y su revisión |
+| 6 | Orden | **Ya, en una sesión aparte y en paralelo con F4b:** `src/backup/` (formato, base64 y errores), `MemoryAdapter`, `replaceVault` y `restoreVault`, con sus tests. **Después de mergear F4b a `main`:** todo lo demás (`backup.ts`, `vault-store.ts`, `session.tsx` y las pantallas) | Todo después de F4b | Esas cuatro piezas no tocan ningún archivo de F4b ni dependen de la v3. El resto sí: `backup.ts` y la sesión usan `exportData` y `markBackup` (en `vault-store.ts`, que es compartido), y los tests de versiones necesitan `DATA_VERSION = 3`. F8a toca seis de los ocho archivos compartidos del §6, así que no puede ir entera en paralelo |
 
 ---
 
@@ -37,7 +37,8 @@
 - Nombre: `billetera-backup-AAAA-MM-DD.json`, con la fecha de Buenos Aires. Tipo `application/json`.
 - `kdf` y `salt` son los de la meta de la bóveda (decisión 1). No son secretos: sin la frase no sirven.
 - `verifier` es una copia del verificador de la bóveda (AAD `billetera/v1/meta/verifier`). Sirve para distinguir "esa frase no abre este backup" de "el archivo está dañado", como `checkVerifier` en el desbloqueo. También completa la meta al restaurar.
-- `payload` se cifra con AES-GCM, con un IV nuevo y AAD = `aadFor('backup', 'format-1')`, o sea `billetera/v1/backup/format-1`.
+- **`formatVersion: 1` implica `cryptoVersion: 1`** (PBKDF2-SHA256 → AES-GCM-256, frase en NFC, el AAD de cada registro). El sobre no lo repite, y la meta que se restaura lleva `cryptoVersion: 1`. Si algún día cambia el cifrado de la bóveda, cambia también el formato del backup.
+- `payload` se cifra con AES-GCM, con un IV nuevo y el AAD `billetera/v1/backup/format-1`. Es un **literal fijo del formato 1**, no una llamada a `aadFor`, porque el texto de `aadFor` cambiaría si sube `CRYPTO_VERSION`.
   - **Separación de dominios:** ninguna colección se llama `backup` (el nombre queda reservado) y los ids de los registros son UUID. Por eso un payload nunca puede pasar por un registro de la bóveda ni al revés, aunque usen la misma clave.
   - **`formatVersion` va atado al AAD:** si alguien cambia el número del sobre, el payload no descifra. Un formato futuro usará `format-2`.
 - Base64 estándar, con relleno y sin espacios. El decodificador es estricto (`atob` a secas acepta espacios): se valida con una regex y un largo múltiplo de 4.
@@ -60,7 +61,7 @@ interface BackupPayload {
 }
 ```
 - Las entidades van tal como las tiene el store en memoria: ya validadas por los parsers y con las claves desconocidas conservadas.
-- **Relleno:** `pad` agrega espacios hasta que el JSON mida un múltiplo de 16 KiB. Así, el tamaño del archivo solo revela el volumen de datos en escalones de decenas de movimientos, y no cada gasto nuevo.
+- **Relleno:** `pad` agrega espacios hasta que el JSON, medido en bytes UTF-8, sea un múltiplo de 16 KiB. Así, el tamaño del archivo solo revela el volumen de datos en escalones de decenas de movimientos, y no cada gasto nuevo.
 
 ### Versiones
 - **`formatVersion`** (hoy, 1). Se chequea **antes de derivar la clave**. Un número mayor da `UnsupportedBackupFormatError` ("versión más nueva"). Cualquier otro valor (0, `"1"`, 1,5) da `BackupFormatError`.
@@ -92,6 +93,7 @@ Home → **Backup** → pantalla Backup:
 3. **Guardar en Archivos:** `navigator.share({ files: [file] })` → hoja de compartir → Guardar en Archivos → iCloud Drive.
    - **Por qué son dos toques:** iOS exige que `share()` se llame durante el gesto del usuario. Si antes hay trabajo asincrónico (cifrar, verificar), el gesto puede vencer y `share()` falla con `NotAllowedError`. Con el archivo ya preparado, el segundo toque llama a `share()` directamente.
    - Si `share()` se resuelve, se guarda `lastBackupOn = hoy`. **Eso significa "se compartió", no "se guardó":** la app no puede saber qué elegiste en la hoja. Si cancelás (`AbortError`), no se guarda nada.
+   - Si la app se bloqueó mientras la hoja estaba abierta, `markBackupShared` ya no tiene store: no guarda `lastBackupOn`, no lanza, y el aviso sigue. Es una falla del lado seguro, y el archivo compartido es válido igual.
    - El botón aparece solo si `navigator.canShare?.({ files: [file] })` da `true`.
 4. **Descargar el archivo:** siempre visible como alternativa (es el camino principal en la PC).
    - Usa `URL.createObjectURL`, un `<a download>` creado con `document.createElement` y `click()`, y `revokeObjectURL` al final.
@@ -107,7 +109,7 @@ Home → **Backup** → pantalla Backup:
 ### Recordatorio (`PLAN.md:28`)
 - Se agrega `settings.lastBackupOn?: LocalDate`. `parseSettings` lo valida si está: una fecha inválida da `InvalidEntityError`, con falla cerrada como el resto. Las demás claves desconocidas se siguen conservando.
 - **No sube `dataVersion`.** Una app anterior conserva la clave sin entenderla (`parseSettings` hace `...value`), y ningún cálculo cambia. La regla de F4a y F4b es subir la versión solo si una app vieja interpretaría mal los datos.
-- `backupReminder(lastBackupOn, today): 'never' | 'due' | 'ok'` es una función pura. Da `'due'` si `today > addDays(lastBackupOn, 7)`, o sea, si pasaron más de 7 días. Usa `addDays` y `compareDates`, que ya existen en `dates.ts`, así que no hace falta una función nueva de fechas.
+- `backupReminder(lastBackupOn, today): 'never' | 'due' | 'ok'` es una función pura. Da `'due'` si `today > addDays(lastBackupOn, 7)`, o sea, si pasaron más de 7 días. Si `addDays` da `null` (el final del rango, en 2100), da `'ok'`: hoy no puede ser posterior. Usa `addDays` y `compareDates`, que ya existen en `dates.ts`, así que no hace falta una función nueva de fechas.
 - `VaultSnapshot.lastBackupOn: LocalDate | null`, para que el aviso desaparezca apenas compartís el archivo.
 - En Home, arriba de la carga rápida:
   - con `'never'`: "Todavía no hiciste ningún backup. Si el iPhone borra los datos, no hay forma de recuperarlos." y el botón **Hacer backup**;
@@ -149,9 +151,14 @@ Todas usan el mismo flujo (`OpenBackupFlow`): elegir el archivo, escribir la fra
 
 `summary` = `{ exportedOn, dataVersion, counts: { accounts, categories, cards, transactions }, lastTransactionOn }`, más el estado del dispositivo: `'empty'`, `'orphans'` (registros sin meta) o `'vault'`.
 
-**La clave no sale de la sesión.** `session.tsx` llama a `stageBackup` y guarda el `StagedBackup` en un `useRef`, igual que la clave (`PLAN-F0-F1.md`, `session.tsx`). A la UI le pasa solo el `summary`. Bloquear, o el auto-bloqueo, descartan el staging.
+**La clave no sale de la sesión.** `session.tsx` llama a `stageBackup` y guarda el `StagedBackup` en un `useRef`, igual que la clave (`PLAN-F0-F1.md`, `session.tsx`). A la UI le pasa solo el `summary`.
 
-Para los tests existe `stageBackupWithKey(text, key)`: el mismo pipeline sin los pasos 3 y 4. Es lo que usa la verificación del §2.
+**El staging también se bloquea.** Hoy el auto-bloqueo corre solo en `unlocked` (`session.tsx:117`). Con F8 corre también mientras haya un staging (un estado booleano `staged`), porque ahí hay una clave derivada y datos descifrados en memoria, aunque se esté en Setup o en el desbloqueo. Al dispararse:
+- descarta el staging, incluida su clave;
+- si la bóveda estaba desbloqueada, bloquea como siempre;
+- en Setup o en el desbloqueo, cierra el flujo y deja la misma pantalla.
+
+`stageBackupWithKey(text, key)` es el mismo pipeline **sin el paso 3** (el KDF): el verificador se chequea igual. Lo usan los tests y la verificación al exportar del §2, que así también comprueba el verificador que después se escribe en la meta.
 
 ### Restaurar: nunca a medias y nunca sin confirmación
 `restoreVault(adapter, staged, ctx, { replaceExisting })` en `vault.ts`:
@@ -234,7 +241,7 @@ Notas:
 | `src/storage/index.ts` | Exports | F8a |
 | `src/app/backup.ts` (nuevo) | `sealBackup(data, key, meta, today): Promise<File>`, `stageBackup`, `stageBackupWithKey`, `verifySealed` y `backupReminder` | F8a |
 | `src/app/vault.ts` | Exporta `assertMetaValid` y agrega `restoreVault` | F8a |
-| `src/app/session.tsx` | `exportBackup`, `markBackupShared`, `stageBackup` (guarda el staging en un ref y devuelve el resumen), `restoreStagedBackup(replaceExisting)`, `discardStagedBackup` y el aviso por `BroadcastChannel`. F8b: el estado `'viewing'`, `viewStagedBackup` y `closeViewing`, y `useAutoLock` también en `'viewing'` | F8a y F8b |
+| `src/app/session.tsx` | `exportBackup`, `markBackupShared`, `stageBackup` (guarda el staging en un ref y devuelve el resumen), `restoreStagedBackup(replaceExisting)`, `discardStagedBackup`, el auto-bloqueo mientras haya staging y el aviso por `BroadcastChannel`. F8b: el estado `'viewing'`, `viewStagedBackup` y `closeViewing`, y `useAutoLock` también en `'viewing'` | F8a y F8b |
 | `src/app/use-vault.ts` | `EMPTY_SNAPSHOT.lastBackupOn = null`. F8b: devuelve `readOnly` | F8a y F8b |
 | `src/app/errors.ts` | `ReadOnlyVaultError` | F8b |
 | `src/app/vault-store.ts` | **Compartido.** `settings` en memoria, `exportData()`, `markBackup(now)`, `VaultSnapshot.lastBackupOn` y la validación de `lastBackupOn` en `parseSettings`. F8b: la opción `{ readOnly }` | F8a y F8b |
@@ -282,7 +289,9 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
 | `src/ui/CardsScreen.tsx` | "Ver detalle" y "En resúmenes siguientes" | Prop `readOnly` (F8b) |
 | `src/ui/HomeScreen.tsx` | No figura en el plan de F4b (a confirmar) | Botón Backup, recordatorio y modo consulta |
 
-**Regla:** F8 toca estos archivos recién después de que F4b esté mergeado en `main`, y la rama de F8 se rebasa sobre `main` antes de empezarlos. Todo lo demás del §5 (`src/backup/`, `MemoryAdapter`, `replaceVault`, `restoreVault`, `backup.ts`, `session.tsx` y las pantallas nuevas) no se cruza con F4b y puede arrancar ya (decisión 6).
+**Regla:** F8 toca estos archivos recién después de que F4b esté mergeado en `main`, y la rama de F8 se rebasa sobre `main` antes de empezarlos. F8a toca seis de estas ocho filas; F8b suma `MonthList` y `CardsScreen`.
+
+**Qué puede arrancar ya** (decisión 6): `src/backup/`, `MemoryAdapter`, `replaceVault` y `restoreVault`, con los tests 1 a 7, 12 y 13. No tocan archivos de F4b ni dependen de la v3. `backup.ts`, `session.tsx` y las pantallas nuevas no se cruzan con F4b en los archivos, pero sí en el contrato: usan `exportData` y `markBackup`, y sus tests necesitan `DATA_VERSION = 3`. Por eso esperan al merge.
 
 ---
 
@@ -316,7 +325,7 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
    | Un id que no es UUID, o un id repetido en una colección | `CorruptBackupError` |
    | `dataVersion: 4` | `UnsupportedDataVersionError` |
    | `pad` con algo que no sean espacios | `CorruptBackupError` |
-4. Relleno: el JSON rellenado mide un múltiplo de 16 KiB, y `parsePayload` lo acepta.
+4. Relleno: el JSON rellenado mide un múltiplo de 16 KiB en bytes UTF-8, también con notas con `ñ` y emojis, y `parsePayload` lo acepta.
 
 **`src/storage/storage.test.ts`:**
 
@@ -372,7 +381,8 @@ F4b está en implementación en el checkout principal. **Contrato verificado con
 19. `backupReminder`:
     - `null` da `'never'`;
     - a los 7 días, `'ok'`; a los 8, `'due'`;
-    - también con cruce de mes y de año.
+    - también con cruce de mes y de año;
+    - con `lastBackupOn` del 28/12/2100 (`addDays` da `null`), `'ok'`, sin lanzar.
 
 **`src/app/vault-store.test.ts` (compartido):**
 
