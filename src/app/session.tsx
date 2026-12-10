@@ -270,13 +270,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
       channelRef.current?.postMessage(VAULT_REPLACED);
-      discardStagedBackup();
       // Ahora hay una bóveda: si algo falla de acá en adelante, la pantalla es la de desbloqueo.
+      // 'restoring' en el mismo paso que el descarte: Setup o Desbloqueo no reaparecen mientras se
+      // abre la bóveda nueva, y un error de carga llega a un desbloqueo recién montado.
+      discardStagedBackup();
       if (epoch !== lockEpochRef.current) {
         setCarriedError(null);
         setStatus('locked');
         return;
       }
+      setStatus('restoring');
       try {
         await open(staging.key);
       } catch (error) {
