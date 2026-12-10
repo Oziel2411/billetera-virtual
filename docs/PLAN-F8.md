@@ -3,7 +3,7 @@
 > Producto: `docs/PLAN.md:21`, `:23`, `:27`, `:28` y `:98`. Base técnica: `docs/PLAN-F0-F1.md` (cifrado, AAD y `StorageAdapter`), `docs/PLAN-F2.md` (carga con falla cerrada y `dataVersion`), `docs/PLAN-F4.md` (`dataVersion` 2) y `docs/PLAN-F4b.md` (`dataVersion` 3).
 > Alcance: exportar un archivo cifrado desde el iPhone a Archivos o iCloud Drive, con descarga como alternativa; restaurarlo con falla cerrada; recordatorio a los 7 días; abrir un backup en la PC en modo consulta.
 > **Fuera de alcance:** backups automáticos (una PWA en iOS no corre en segundo plano), sincronización, mezclar un backup con los datos actuales, cambiar la frase de la bóveda, exportar en claro (CSV) y compresión.
-> Estado al 10/12/2026: plan escrito con F4b en implementación. **No se implementa nada hasta que el usuario lo apruebe.**
+> Estado al 10/12/2026: el usuario aprobó el plan. F4b ya está en `main` (`3deb4c2`), así que F8a se puede implementar entera sobre ese `main`.
 
 ---
 
@@ -276,7 +276,7 @@ Notas:
 
 ## 6. Archivos compartidos con F4b
 
-F4b está en implementación en el checkout principal. **Contrato confirmado por la sesión de F4b el 10/12**, contra su código todavía sin commitear:
+F4b se mergeó a `main` el 10/12 (`3deb4c2`). La regla de abajo ya se cumple: F8 parte de ese `main`, y `MonthList.tsx`, `CardsScreen.tsx`, `error-messages.ts`, `styles.css` y `src/app/index.ts` se editan sobre su versión de F4b. **Contrato confirmado por la sesión de F4b**, sin cambios en el merge:
 - `DATA_VERSION = 3`. Es el único cambio de F4b en `vault-store.ts`.
 - No hay colecciones nuevas: siguen siendo `settings`, `accounts`, `categories`, `cards` y `transactions`.
 - `settings` no tiene campos nuevos. `parseSettings` valida solo `id` y `dataVersion`, y conserva el resto.
@@ -463,4 +463,4 @@ Los componentes siguen sin tests propios (el entorno es node). La lógica vive e
 5. **Restaurar mientras otra pestaña escribe** (solo en la PC): lo cubre `BroadcastChannel`. Si una pestaña igual llegara a escribir con la clave vieja, la carga siguiente da "datos dañados", y restaurar de nuevo lo arregla, porque `replaceVault` borra todo.
 6. **Memoria:** el backup entero se arma y se descifra en memoria. Con 32 MiB de máximo y unos pocos MB reales, alcanza. Si algún día no alcanzara, se parte el payload, y eso es un `formatVersion` nuevo.
 7. **Cambios futuros de datos:** cada subida de `DATA_VERSION` tiene que agregar a los tests un payload de la versión anterior (§1).
-8. **El contrato de F4b no está commiteado** (§6): se confirmó contra el código en curso. Si cambia antes del merge (una colección nueva o un campo en `settings`), el §1 y los tests 11 y 14 se actualizan antes de implementar.
+8. **Una fase futura que agregue una colección o un campo a `settings`** tiene que actualizar el §1 (colecciones por versión) y los tests 11 y 14. El contrato de F4b ya está en `main` (§6).
