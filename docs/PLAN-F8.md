@@ -7,9 +7,9 @@
 
 ---
 
-## 0. Decisiones a confirmar (antes de implementar)
+## 0. Decisiones (confirmadas)
 
-> Ninguna está confirmada todavía. Cada una tiene una recomendación.
+> Estado al 10/12/2026: el usuario aprobó las seis propuestas tal como están.
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
