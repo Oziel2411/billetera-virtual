@@ -117,6 +117,9 @@ class FlakyAdapter implements StorageAdapter {
     if (this.failTransactions) return Promise.reject(new Error('falla simulada'));
     return this.inner.transaction(ops);
   }
+  replaceVault(meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
+    return this.inner.replaceVault(meta, records);
+  }
   close(): void {
     this.inner.close();
   }
@@ -345,6 +348,7 @@ describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
     const sort = <T extends { readonly id: string }>(items: readonly T[]): T[] =>
       [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
     return {
+      ...snapshot,
       accounts: sort(snapshot.accounts),
       categories: sort(snapshot.categories),
       cards: sort(snapshot.cards),
@@ -583,6 +587,66 @@ describe('VaultStore: nada en claro', () => {
       }
     } finally {
       raw.close();
+    }
+  });
+});
+
+describe('VaultStore: lastBackupOn (F8a)', () => {
+  it('markBackup: otro VaultStore lee la misma fecha y dataVersion no cambia', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    expect(store.getSnapshot().lastBackupOn).toBeNull();
+    let notified = 0;
+    store.subscribe(() => {
+      notified++;
+    });
+    // 02:30 UTC del 3 es todavía el 2 en Buenos Aires.
+    await store.markBackup(new Date('2026-12-03T02:30:00Z'));
+    expect(notified).toBe(1);
+    expect(store.getSnapshot().lastBackupOn).toBe('2026-12-02');
+
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(other.getSnapshot().lastBackupOn).toBe('2026-12-02');
+    const settings = await readSettings(adapter);
+    expect(settings['lastBackupOn']).toBe('2026-12-02');
+    expect(settings['dataVersion']).toBe(DATA_VERSION);
+    expect((await other.exportData()).settings.lastBackupOn).toBe('2026-12-02');
+  });
+
+  it('markBackup conserva las claves desconocidas de settings', async () => {
+    const { adapter, name } = freshDb();
+    await new VaultStore(adapter, key).load();
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: DATA_VERSION, futuro: [1, 2] });
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    await store.markBackup(new Date('2026-12-10T12:00:00Z'));
+    const settings = await readSettings(adapter);
+    expect(settings['futuro']).toStrictEqual([1, 2]);
+    expect(settings['lastBackupOn']).toBe('2026-12-10');
+  });
+
+  it('un settings sin lastBackupOn da null', async () => {
+    const { adapter, name } = freshDb();
+    await new VaultStore(adapter, key).load();
+    expect(Object.hasOwn(await readSettings(adapter), 'lastBackupOn')).toBe(false);
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().lastBackupOn).toBeNull();
+    expect(Object.hasOwn((await store.exportData()).settings, 'lastBackupOn')).toBe(false);
+  });
+
+  it('un lastBackupOn inválido da CorruptDataError y no se borra nada', async () => {
+    for (const bad of ['2026-13-01', '02/12/2026', 20261202, null]) {
+      const { adapter, name } = freshDb();
+      await new VaultStore(adapter, key).load();
+      await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: DATA_VERSION, lastBackupOn: bad });
+      const before = await adapter.countRecords();
+      const error = await new VaultStore(reopen(name), key).load().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(CorruptDataError);
+      if (error instanceof CorruptDataError) expect(error.collection).toBe('settings');
+      expect(await adapter.countRecords()).toBe(before);
     }
   });
 });

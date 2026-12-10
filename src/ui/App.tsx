@@ -23,6 +23,12 @@ function Screen() {
       return <UnlockScreen />;
     case 'unlocked':
       return <HomeScreen />;
+    case 'restoring':
+      return (
+        <main>
+          <p role="status">Restaurando…</p>
+        </main>
+      );
     case 'storage-unavailable':
       return (
         <main>

@@ -10,7 +10,9 @@ export {
 } from './errors';
 export { useVault } from './use-vault';
 export { DATA_VERSION, VaultStore } from './vault-store';
-export type { VaultSnapshot } from './vault-store';
+export type { VaultExport, VaultSettings, VaultSnapshot } from './vault-store';
+export { backupReminder } from './backup';
+export type { BackupCounts, BackupSummary, DeviceState, PreparedBackup, StagedSummary } from './backup';
 export {
   buildTransactionInput,
   orderAccounts,

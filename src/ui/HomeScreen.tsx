@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useSession, useVault } from '../app';
+import { backupReminder, useSession, useVault } from '../app';
+import { formatDayLabel, todayIn } from '../domain';
+import { BackupScreen } from './BackupScreen';
 import { CardsScreen } from './CardsScreen';
 import { MonthList } from './MonthList';
 import { QuickEntry } from './QuickEntry';
@@ -7,19 +9,23 @@ import { QuickEntry } from './QuickEntry';
 export function HomeScreen() {
   const { lock, persistence } = useSession();
   const { snapshot, store } = useVault();
-  const [view, setView] = useState<'home' | 'cards'>('home');
+  const [view, setView] = useState<'home' | 'cards' | 'backup'>('home');
+
+  const goHome = () => {
+    setView('home');
+  };
 
   if (view === 'cards') {
-    return (
-      <CardsScreen
-        snapshot={snapshot}
-        store={store}
-        onBack={() => {
-          setView('home');
-        }}
-      />
-    );
+    return <CardsScreen snapshot={snapshot} store={store} onBack={goHome} />;
   }
+  if (view === 'backup') {
+    return <BackupScreen snapshot={snapshot} onBack={goHome} />;
+  }
+
+  const reminder = backupReminder(snapshot.lastBackupOn, todayIn(new Date()));
+  const openBackup = () => {
+    setView('backup');
+  };
 
   return (
     <main>
@@ -35,6 +41,9 @@ export function HomeScreen() {
           >
             Tarjetas
           </button>
+          <button type="button" className="secondary" onClick={openBackup}>
+            Backup
+          </button>
           <button type="button" className="secondary" onClick={lock}>
             Bloquear
           </button>
@@ -44,6 +53,18 @@ export function HomeScreen() {
         <p className="warning" role="alert">
           El navegador puede borrar los datos. Hacé backups.
         </p>
+      )}
+      {reminder !== 'ok' && (
+        <div className="warning backup-reminder" role="status">
+          <p>
+            {snapshot.lastBackupOn === null
+              ?'Todavía no hiciste ningún backup. Si el iPhone borra los datos, no hay forma de recuperarlos.'
+              : `Tu último backup es del ${formatDayLabel(snapshot.lastBackupOn)}. Hacé uno nuevo.`}
+          </p>
+          <button type="button" onClick={openBackup}>
+            Hacer backup
+          </button>
+        </div>
       )}
       <QuickEntry snapshot={snapshot} store={store} />
       <MonthList snapshot={snapshot} store={store} />

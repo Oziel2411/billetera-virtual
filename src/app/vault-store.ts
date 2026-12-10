@@ -8,6 +8,7 @@ import type {
   CardInput,
   Category,
   CategoryInput,
+  LocalDate,
   Transaction,
   TransactionInput,
   YearMonth,
@@ -24,24 +25,44 @@ export interface VaultSnapshot {
   readonly categories: readonly Category[];
   readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
+  /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
+  readonly lastBackupOn: LocalDate | null;
 }
 
-interface Settings {
+/** El registro `settings` tal como está guardado: con sus claves desconocidas. */
+export interface VaultSettings {
   readonly id: string;
   readonly dataVersion: number;
+  /** No sube `dataVersion`: una app anterior la conserva sin entenderla. */
+  readonly lastBackupOn?: LocalDate;
 }
 
-/** Preserva las claves desconocidas, como los parsers del dominio. */
-function parseSettings(value: unknown): Settings {
+/** Lo que se exporta en un backup: `settings` y cada colección, desde la memoria. */
+export interface VaultExport {
+  readonly settings: VaultSettings;
+  readonly accounts: readonly Account[];
+  readonly categories: readonly Category[];
+  readonly cards: readonly Card[];
+  readonly transactions: readonly Transaction[];
+}
+
+/** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
+function parseSettings(value: unknown): VaultSettings {
   if (!domain.isRecord(value)) throw new domain.InvalidEntityError('settings', 'root');
-  return {
+  const settings: VaultSettings = {
     ...value,
     id: domain.readString(value, 'settings', 'id'),
     dataVersion: domain.readSafeInt(value, 'settings', 'dataVersion', { min: 1 }),
   };
+  if (!Object.hasOwn(value, 'lastBackupOn')) return settings;
+  const lastBackupOn = value['lastBackupOn'];
+  if (typeof lastBackupOn !== 'string' || !domain.isLocalDate(lastBackupOn)) {
+    throw new domain.InvalidEntityError('settings', 'lastBackupOn');
+  }
+  return { ...settings, lastBackupOn };
 }
 
-const EMPTY: VaultSnapshot = { accounts: [], categories: [], cards: [], transactions: [] };
+const EMPTY: VaultSnapshot = { accounts: [], categories: [], cards: [], transactions: [], lastBackupOn: null };
 
 function replaceById<T extends { readonly id: string }>(items: readonly T[], next: T): T[] {
   return items.map((item) => (item.id === next.id ? next : item));
@@ -72,6 +93,8 @@ function isCorruption(error: unknown): boolean {
  */
 export class VaultStore {
   private snapshot: VaultSnapshot = EMPTY;
+  /** `settings` después de cargar (y de migrar): se exporta con sus claves desconocidas. */
+  private settingsRecord: VaultSettings | null = null;
   private readonly listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -79,7 +102,7 @@ export class VaultStore {
   private readonly categories: EncryptedRepo<Category>;
   private readonly cards: EncryptedRepo<Card>;
   private readonly transactions: EncryptedRepo<Transaction>;
-  private readonly settings: EncryptedRepo<Settings>;
+  private readonly settings: EncryptedRepo<VaultSettings>;
 
   constructor(
     private readonly adapter: StorageAdapter,
@@ -106,7 +129,7 @@ export class VaultStore {
   async load(): Promise<void> {
     await this.seedIfNeeded();
 
-    let settings: Settings | undefined;
+    let settings: VaultSettings | undefined;
     try {
       settings = await this.settings.get(domain.SETTINGS_ID);
     } catch (error) {
@@ -125,12 +148,53 @@ export class VaultStore {
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
     // Si falla, `load()` lanza y no se escribió nada de la versión nueva.
     if (settings.dataVersion < DATA_VERSION) {
-      const op = await this.settings.preparePut({ ...settings, dataVersion: DATA_VERSION });
+      const migrated: VaultSettings = { ...settings, dataVersion: DATA_VERSION };
+      const op = await this.settings.preparePut(migrated);
       await this.adapter.transaction([op]);
+      settings = migrated;
     }
 
-    this.snapshot = { accounts, categories, cards, transactions };
+    this.settingsRecord = settings;
+    this.snapshot = {
+      accounts,
+      categories,
+      cards,
+      transactions,
+      lastBackupOn: settings.lastBackupOn ?? null,
+    };
     this.emit();
+  }
+
+  /**
+   * Los datos para un backup, desde la memoria. Entra en la cola de escrituras: ve el estado
+   * posterior a cualquier escritura pendiente. La memoria coincide con el disco porque el snapshot
+   * cambia recién después de confirmar cada transacción.
+   */
+  exportData(): Promise<VaultExport> {
+    return this.enqueue(() => {
+      const settings = this.settingsRecord;
+      if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
+      const { accounts, categories, cards, transactions } = this.snapshot;
+      return Promise.resolve({ settings, accounts, categories, cards, transactions });
+    });
+  }
+
+  /** Guarda `lastBackupOn` = hoy (`now` en Buenos Aires). No cambia `dataVersion`. */
+  markBackup(now: Date): Promise<void> {
+    return this.enqueue(async () => {
+      const current = this.settingsRecord;
+      if (current === null) throw new Error('La bóveda no está cargada.');
+      const lastBackupOn = domain.todayIn(now);
+      const next: VaultSettings = { ...current, lastBackupOn };
+      const op = await this.settings.preparePut(next);
+      await this.commit([op], (s) => ({ ...s, lastBackupOn }));
+      this.settingsRecord = next;
+    });
+  }
+
+  /** Se resuelve cuando terminan las escrituras ya encoladas (falle o no cada una). */
+  whenIdle(): Promise<void> {
+    return this.enqueue(() => Promise.resolve()).catch(() => undefined);
   }
 
   createAccount(input: AccountInput): Promise<Account> {

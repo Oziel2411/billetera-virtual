@@ -37,5 +37,11 @@ export interface StorageAdapter {
   delete(store: string, id: string): Promise<void>;
   /** Atómica: todas o ninguna. Recibe operaciones ya cifradas (no se cifra adentro). */
   transaction(ops: readonly WriteOp[]): Promise<void>;
+  /**
+   * Reemplaza la meta y TODOS los registros en una sola operación atómica: si algo falla, el
+   * dispositivo queda exactamente como estaba. Es la única operación que pisa una meta
+   * (`initMeta` nunca lo hace), y solo la llama `restoreVault`.
+   */
+  replaceVault(meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void>;
   close(): void;
 }

@@ -69,6 +69,15 @@ export class DexieAdapter implements StorageAdapter {
     });
   }
 
+  /** Una sola transacción sobre `meta` y `records`: si algo falla, aborta y no cambia nada. */
+  replaceVault(meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
+    return this.db.transaction('rw', this.db.meta, this.db.records, async () => {
+      await this.db.records.clear();
+      await this.db.meta.put(meta);
+      await this.db.records.bulkPut([...records]);
+    });
+  }
+
   close(): void {
     this.db.close();
   }

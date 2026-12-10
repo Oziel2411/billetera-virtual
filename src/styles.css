@@ -408,3 +408,71 @@ input[type='date'] {
   display: grid;
   min-width: 0;
 }
+
+/* F8a: backup */
+.home-header,
+.header-actions {
+  flex-wrap: wrap;
+}
+
+.home-header h1 {
+  margin: 0.5rem 0;
+}
+
+.backup-section,
+.backup-flow,
+.backup-export,
+.backup-before {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.backup-section {
+  margin-top: 1.5rem;
+}
+
+.backup-section h2,
+.backup-confirm h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.backup-section p,
+.backup-confirm p,
+.backup-before p,
+.backup-reminder p {
+  margin: 0;
+}
+
+.backup-before {
+  padding: 0.75rem;
+  background: var(--panel);
+  border-radius: 0.75rem;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.backup-actions button,
+.backup-section button,
+.backup-export button,
+.backup-reminder button,
+.backup-screen .home-header button {
+  min-height: 44px;
+}
+
+.backup-reminder {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+
+.field input[type='file'] {
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+}

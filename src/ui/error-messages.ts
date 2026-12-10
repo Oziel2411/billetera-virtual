@@ -5,6 +5,13 @@ import {
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from '../app';
+import {
+  BackupFormatError,
+  BackupSelfCheckError,
+  CorruptBackupError,
+  RestoreFailedError,
+  UnsupportedBackupFormatError,
+} from '../backup';
 import { DecryptionError, MIN_PASSPHRASE_CODEPOINTS, WeakPassphraseError } from '../crypto';
 import {
   AmountParseError,
@@ -82,7 +89,43 @@ export function unlockErrorMessage(error: unknown): string {
   if (error instanceof WrongPassphraseError) {
     return 'Frase incorrecta.';
   }
+  if (error instanceof RestoreFailedError) {
+    return 'No se pudo restaurar. Tus datos siguen como estaban.';
+  }
   return dataErrorMessage(error) ?? 'No se pudo desbloquear. Probá de nuevo.';
+}
+
+const EXPORT_MESSAGE = 'No se pudo preparar el backup. Probá de nuevo.';
+
+/** Errores al abrir, validar o restaurar un backup. Nunca incluye `error.message`. */
+export function backupErrorMessage(error: unknown): string {
+  if (error instanceof BackupFormatError) {
+    return error.reason === 'too-large'
+      ? 'El archivo es demasiado grande para ser un backup de la billetera.'
+      : 'Ese archivo no es un backup de la billetera, o está dañado. No se cambió nada.';
+  }
+  if (error instanceof UnsupportedBackupFormatError || error instanceof UnsupportedDataVersionError) {
+    return 'Este backup es de una versión más nueva de la app. Actualizala y probá de nuevo.';
+  }
+  if (error instanceof WrongPassphraseError) {
+    return 'Esa frase no abre este backup. Si estás seguro de la frase, el archivo puede estar dañado.';
+  }
+  if (error instanceof CorruptBackupError) {
+    return 'El backup está dañado o fue modificado. No se cambió nada.';
+  }
+  if (error instanceof InstallGuardError) {
+    return 'Para restaurar, abrí la app desde el ícono de inicio.';
+  }
+  if (error instanceof VaultExistsError) {
+    return 'Para reemplazar los datos de este dispositivo, marcá «Entiendo».';
+  }
+  if (error instanceof BackupSelfCheckError) return EXPORT_MESSAGE;
+  return 'No se pudo abrir el backup. No se cambió nada.';
+}
+
+/** Cualquier falla al armar o verificar el backup: no se ofrece el archivo. */
+export function exportErrorMessage(): string {
+  return EXPORT_MESSAGE;
 }
 
 const AMOUNT_MESSAGES: Record<AmountParseReason | 'zero', string> = {

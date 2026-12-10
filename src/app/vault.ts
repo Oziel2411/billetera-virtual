@@ -13,7 +13,7 @@ import {
   passphraseLength,
 } from '../crypto';
 import { VaultExistsError } from '../storage';
-import type { StorageAdapter, VaultMeta } from '../storage';
+import type { EncryptedRecord, StorageAdapter, VaultMeta } from '../storage';
 import { InstallGuardError, InvalidVaultError, NoVaultError, WrongPassphraseError } from './errors';
 import { canCreateVault } from './install-guard';
 import type { InstallContext } from './install-guard';
@@ -52,8 +52,11 @@ export async function createVault(
   return key;
 }
 
-/** La meta viene del disco: puede estar adulterada aunque el tipo diga otra cosa. */
-function assertMetaValid(meta: VaultMeta): void {
+/**
+ * La meta viene del disco o de un backup: puede estar adulterada aunque el tipo diga otra cosa.
+ * Nunca se restaura una meta que `unlockVault` rechazaría.
+ */
+export function assertMetaValid(meta: VaultMeta): void {
   const version: number = meta.cryptoVersion;
   const name: string = meta.kdf.name;
   const hash: string = meta.kdf.hash;
@@ -68,6 +71,37 @@ function assertMetaValid(meta: VaultMeta): void {
   ) {
     throw new InvalidVaultError();
   }
+}
+
+/** Lo que se escribe al restaurar: la meta del backup y los registros que pasaron la validación. */
+export interface RestorableVault {
+  readonly meta: VaultMeta;
+  readonly records: readonly EncryptedRecord[];
+}
+
+/**
+ * Restaura un backup ya validado (`stageBackup`). Escribe exactamente esos bytes, sin volver a
+ * cifrar: lo validado es lo escrito.
+ * 1. Guardia de instalación, como `createVault`: restaurar crea una bóveda.
+ * 2. Si hay meta o registros (aunque sean huérfanos) y `replaceExisting` no es `true`,
+ *    `VaultExistsError` sin escribir nada. Solo el checkbox de la confirmación lo pone en `true`.
+ * 3. `replaceVault`: atómica. Si falla, el dispositivo queda como estaba.
+ */
+export async function restoreVault(
+  adapter: StorageAdapter,
+  staged: RestorableVault,
+  ctx: InstallContext,
+  options: { readonly replaceExisting: boolean },
+): Promise<void> {
+  if (!canCreateVault(ctx)) {
+    throw new InstallGuardError();
+  }
+  assertMetaValid(staged.meta);
+  const hasData = (await adapter.getMeta()) !== undefined || (await adapter.countRecords()) > 0;
+  if (hasData && !options.replaceExisting) {
+    throw new VaultExistsError();
+  }
+  await adapter.replaceVault(staged.meta, staged.records);
 }
 
 export async function unlockVault(adapter: StorageAdapter, passphrase: string): Promise<CryptoKey> {

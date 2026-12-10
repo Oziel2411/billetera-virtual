@@ -1,8 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import {
+  InstallGuardError,
+  UnsupportedDataVersionError,
+  WrongPassphraseError,
+} from '../app';
 import type { DraftError } from '../app';
+import {
+  BackupFormatError,
+  BackupSelfCheckError,
+  CorruptBackupError,
+  RestoreFailedError,
+  UnsupportedBackupFormatError,
+} from '../backup';
 import { ValidationError } from '../domain';
 import type { AmountParseReason, ValidationCode } from '../domain';
-import { cardErrorMessage, draftErrorMessage, transactionErrorMessage } from './error-messages';
+import { VaultExistsError } from '../storage';
+import {
+  backupErrorMessage,
+  cardErrorMessage,
+  draftErrorMessage,
+  exportErrorMessage,
+  transactionErrorMessage,
+  unlockErrorMessage,
+} from './error-messages';
 
 const GENERIC = 'No se pudo guardar. Probá de nuevo.';
 
@@ -82,6 +102,65 @@ describe('mensajes de error', () => {
   it('no filtra datos del message', () => {
     const message = transactionErrorMessage(new Error('falló con 123456'));
     expect(message).toBe(GENERIC);
+    expect(message).not.toContain('123456');
+  });
+});
+
+describe('mensajes de backup', () => {
+  const BACKUP_GENERIC = 'No se pudo abrir el backup. No se cambió nada.';
+
+  it('cada error de backup tiene su mensaje: nunca el genérico ni el message del error', () => {
+    const errors: Error[] = [
+      new BackupFormatError('too-large'),
+      new BackupFormatError('malformed'),
+      new UnsupportedBackupFormatError(),
+      new UnsupportedDataVersionError(),
+      new WrongPassphraseError(),
+      new CorruptBackupError(new Error('falló con 123456')),
+      new InstallGuardError(),
+      new VaultExistsError(),
+      new BackupSelfCheckError(),
+    ];
+    const messages = new Set<string>();
+    for (const error of errors) {
+      const fixed = backupErrorMessage(error);
+      // Si el mensaje saliera de error.message, este dato aparecería.
+      error.message = 'secreto 123456';
+      const message = backupErrorMessage(error);
+      expect(message, error.name).toBe(fixed);
+      expect(message, error.name).not.toBe(BACKUP_GENERIC);
+      expect(message, error.name).not.toBe('');
+      expect(message, error.name).not.toContain('123456');
+      messages.add(message);
+    }
+    // Solo las dos versiones nuevas comparten texto: 9 errores, 8 textos.
+    expect(messages.size).toBe(8);
+    expect(backupErrorMessage(new BackupFormatError('too-large'))).not.toBe(
+      backupErrorMessage(new BackupFormatError('malformed')),
+    );
+    expect(backupErrorMessage(new WrongPassphraseError())).toBe(
+      'Esa frase no abre este backup. Si estás seguro de la frase, el archivo puede estar dañado.',
+    );
+    expect(backupErrorMessage(new UnsupportedDataVersionError())).toBe(
+      backupErrorMessage(new UnsupportedBackupFormatError()),
+    );
+  });
+
+  it('un error cualquiera da el genérico, sin datos', () => {
+    const message = backupErrorMessage(new Error('falló con 123456'));
+    expect(message).toBe(BACKUP_GENERIC);
+    expect(message).not.toContain('123456');
+    expect(backupErrorMessage('texto')).toBe(BACKUP_GENERIC);
+  });
+
+  it('exportar: siempre el mismo mensaje fijo', () => {
+    expect(exportErrorMessage()).toBe('No se pudo preparar el backup. Probá de nuevo.');
+    expect(backupErrorMessage(new BackupSelfCheckError())).toBe(exportErrorMessage());
+  });
+
+  it('una restauración fallida llega al desbloqueo con su mensaje', () => {
+    const message = unlockErrorMessage(new RestoreFailedError(new Error('falló con 123456')));
+    expect(message).toBe('No se pudo restaurar. Tus datos siguen como estaban.');
     expect(message).not.toContain('123456');
   });
 });

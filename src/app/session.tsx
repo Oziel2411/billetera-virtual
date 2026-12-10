@@ -1,12 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { DexieAdapter } from '../storage';
+import { RestoreFailedError } from '../backup';
+import { isRecord, todayIn } from '../domain';
+import { DexieAdapter, VaultExistsError } from '../storage';
+import { sealBackup, stageBackup as stageBackupFile, verifySealed } from './backup';
+import type { BackupSource, DeviceState, PreparedBackup, StagedBackup, StagedSummary } from './backup';
+import { InstallGuardError, NoVaultError } from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
 import type { InstallContext } from './install-guard';
 import { requestPersistence } from './persist';
 import type { PersistenceResult } from './persist';
 import { useAutoLock } from './use-auto-lock';
-import { createVault, unlockVault } from './vault';
+import { createVault, restoreVault, unlockVault } from './vault';
 import { VaultStore } from './vault-store';
 
 export type SessionStatus =
@@ -15,6 +20,8 @@ export type SessionStatus =
   | 'setup'
   | 'locked'
   | 'unlocked'
+  /** Reemplazando la bóveda abierta por un backup: el store viejo ya se descartó. */
+  | 'restoring'
   | 'storage-unavailable';
 
 export interface Session {
@@ -22,14 +29,34 @@ export interface Session {
   readonly persistence: PersistenceResult | null;
   /** Error de carga tras crear la bóveda (queda en `locked`); la pantalla de desbloqueo lo muestra. */
   readonly carriedError: unknown;
+  /** Hay un backup validado en memoria (con su clave), esperando la confirmación. */
+  readonly staged: boolean;
   /** Uso interno de `useVault`. Devuelve el store solo mientras está desbloqueada. */
   readonly getStore: () => VaultStore | null;
   readonly setup: (passphrase: string) => Promise<void>;
   readonly unlock: (passphrase: string) => Promise<void>;
   readonly lock: () => void;
+  /** Arma y verifica un backup de la bóveda abierta. El `File` solo tiene datos cifrados. */
+  readonly exportBackup: () => Promise<PreparedBackup>;
+  /** Guarda `lastBackupOn` = hoy. Si la app se bloqueó mientras tanto, no hace nada. Nunca lanza. */
+  readonly markBackupShared: () => Promise<void>;
+  /** Valida un backup con su frase y lo deja en memoria. A la UI le llega solo el resumen. */
+  readonly stageBackup: (file: BackupSource, passphrase: string) => Promise<StagedSummary>;
+  /** Escribe el backup validado. `replaceExisting` lo pone solo el checkbox de la confirmación. */
+  readonly restoreStagedBackup: (replaceExisting: boolean) => Promise<void>;
+  /** Descarta el backup validado, incluida su clave. */
+  readonly discardStagedBackup: () => void;
 }
 
 const SessionContext = createContext<Session | null>(null);
+
+/** Aviso entre pestañas: después de restaurar, las demás se bloquean. No es una conexión de red. */
+const CHANNEL_NAME = 'billetera';
+const VAULT_REPLACED = { type: 'vault-replaced' } as const;
+
+function isVaultReplaced(data: unknown): boolean {
+  return isRecord(data) && data['type'] === VAULT_REPLACED.type;
+}
 
 /** En un build de producción el flag no tiene efecto aunque alguien lo setee. */
 function currentInstallContext(): InstallContext {
@@ -37,6 +64,15 @@ function currentInstallContext(): InstallContext {
     standalone: detectStandalone(window),
     allowBrowser: import.meta.env.DEV && import.meta.env.VITE_ALLOW_BROWSER === 'true',
   };
+}
+
+/** El staging quedó viejo: lo descartaron (bloqueo, cancelar) mientras se validaba. */
+class StagingDiscardedError extends Error {
+  override readonly name = 'StagingDiscardedError';
+
+  constructor() {
+    super('Se descartó el backup mientras se validaba.');
+  }
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -47,6 +83,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const keyRef = useRef<CryptoKey | null>(null);
   const storeRef = useRef<VaultStore | null>(null);
   const [carriedError, setCarriedError] = useState<unknown>(null);
+  // El backup validado (con su clave y datos descifrados) también vive solo en un ref.
+  const stagedRef = useRef<StagedBackup | null>(null);
+  const [staged, setStaged] = useState(false);
+  /** Sube con cada descarte: un staging que termina después ya no vale. */
+  const stagingGenRef = useRef(0);
+  /** Sube con cada bloqueo: una restauración que termina después no abre la bóveda. */
+  const lockEpochRef = useRef(0);
+  const channelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,6 +111,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [adapter]);
+
+  const discardStagedBackup = useCallback(() => {
+    stagingGenRef.current += 1;
+    stagedRef.current = null;
+    setStaged(false);
+  }, []);
 
   /** Carga los datos ANTES de desbloquear. Si falla, no queda clave ni store. */
   const open = useCallback(
@@ -106,19 +156,173 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const lock = useCallback(() => {
+    lockEpochRef.current += 1;
     keyRef.current = null;
     storeRef.current = null; // el snapshot vive en el store: se descarta con él
+    discardStagedBackup();
     setCarriedError(null);
     setStatus('locked');
+  }, [discardStagedBackup]);
+
+  /**
+   * Auto-bloqueo: descarta el staging (y su clave). Con la bóveda abierta, bloquea como siempre;
+   * en Setup o en el desbloqueo, la pantalla queda igual y el flujo se cierra solo.
+   */
+  const autoLock = useCallback(() => {
+    lockEpochRef.current += 1;
+    discardStagedBackup();
+    if (status === 'unlocked') lock();
+  }, [status, discardStagedBackup, lock]);
+
+  /** Otra pestaña restauró un backup: la bóveda cambió debajo de esta. */
+  const onVaultReplaced = useCallback(() => {
+    lockEpochRef.current += 1;
+    keyRef.current = null;
+    storeRef.current = null;
+    discardStagedBackup();
+    setCarriedError(null);
+    setStatus((current) => (current === 'checking' || current === 'storage-unavailable' ? current : 'locked'));
+  }, [discardStagedBackup]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+      if (isVaultReplaced(event.data)) onVaultReplaced();
+    };
+    channelRef.current = channel;
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [onVaultReplaced]);
+
+  const exportBackup = useCallback(async (): Promise<PreparedBackup> => {
+    const store = storeRef.current;
+    const key = keyRef.current;
+    if (store === null || key === null) throw new NoVaultError();
+    const meta = await adapter.getMeta();
+    if (meta === undefined) throw new NoVaultError();
+    const data = await store.exportData();
+    const file = await sealBackup(data, key, meta, todayIn(new Date()));
+    await verifySealed(file, key, data);
+    return { file, transactions: data.transactions.length, cards: data.cards.length };
+  }, [adapter]);
+
+  const markBackupShared = useCallback(async (): Promise<void> => {
+    const store = storeRef.current;
+    if (store === null) return; // se bloqueó con la hoja abierta: el aviso sigue (falla del lado seguro)
+    try {
+      await store.markBackup(new Date());
+    } catch {
+      // Igual que arriba: el archivo compartido es válido, solo queda el aviso.
+    }
   }, []);
+
+  const describeDevice = useCallback(async (): Promise<{ device: DeviceState; deviceTransactions: number | null }> => {
+    const store = storeRef.current;
+    if (store !== null) return { device: 'vault', deviceTransactions: store.getSnapshot().transactions.length };
+    if ((await adapter.getMeta()) !== undefined) return { device: 'vault', deviceTransactions: null };
+    return { device: (await adapter.countRecords()) > 0 ? 'orphans' : 'empty', deviceTransactions: null };
+  }, [adapter]);
+
+  const stageBackup = useCallback(
+    async (file: BackupSource, passphrase: string): Promise<StagedSummary> => {
+      discardStagedBackup();
+      const generation = stagingGenRef.current;
+      const result = await stageBackupFile(file, passphrase);
+      const device = await describeDevice();
+      if (generation !== stagingGenRef.current) throw new StagingDiscardedError();
+      stagedRef.current = result;
+      setStaged(true);
+      return { ...result.summary, ...device };
+    },
+    [discardStagedBackup, describeDevice],
+  );
+
+  const restoreStagedBackup = useCallback(
+    async (replaceExisting: boolean): Promise<void> => {
+      const staging = stagedRef.current;
+      if (staging === null) throw new StagingDiscardedError();
+      const epoch = lockEpochRef.current;
+      const ctx = currentInstallContext();
+      const oldStore = storeRef.current;
+      if (oldStore !== null) {
+        // Desde la bóveda abierta: lo que no puede pasar se rechaza antes de descartar nada.
+        if (!canCreateVault(ctx)) throw new InstallGuardError();
+        if (!replaceExisting) throw new VaultExistsError();
+        keyRef.current = null;
+        storeRef.current = null;
+        setCarriedError(null);
+        setStatus('restoring');
+        // Una escritura pendiente del store viejo no puede caer en la bóveda nueva.
+        await oldStore.whenIdle();
+      }
+      try {
+        await restoreVault(adapter, staging, ctx, { replaceExisting });
+      } catch (error) {
+        if (oldStore !== null) {
+          // La escritura es atómica: el dispositivo quedó como estaba, con la frase de antes.
+          discardStagedBackup();
+          setCarriedError(new RestoreFailedError(error));
+          setStatus('locked');
+        }
+        throw error;
+      }
+      channelRef.current?.postMessage(VAULT_REPLACED);
+      discardStagedBackup();
+      // Ahora hay una bóveda: si algo falla de acá en adelante, la pantalla es la de desbloqueo.
+      if (epoch !== lockEpochRef.current) {
+        setCarriedError(null);
+        setStatus('locked');
+        return;
+      }
+      try {
+        await open(staging.key);
+      } catch (error) {
+        setCarriedError(error);
+        setStatus('locked');
+        throw error;
+      }
+    },
+    [adapter, discardStagedBackup, open],
+  );
 
   const getStore = useCallback(() => storeRef.current, []);
 
-  useAutoLock(status === 'unlocked', lock);
+  useAutoLock(status === 'unlocked' || staged, autoLock);
 
   const value = useMemo<Session>(
-    () => ({ status, persistence, carriedError, getStore, setup, unlock, lock }),
-    [status, persistence, carriedError, getStore, setup, unlock, lock],
+    () => ({
+      status,
+      persistence,
+      carriedError,
+      staged,
+      getStore,
+      setup,
+      unlock,
+      lock,
+      exportBackup,
+      markBackupShared,
+      stageBackup,
+      restoreStagedBackup,
+      discardStagedBackup,
+    }),
+    [
+      status,
+      persistence,
+      carriedError,
+      staged,
+      getStore,
+      setup,
+      unlock,
+      lock,
+      exportBackup,
+      markBackupShared,
+      stageBackup,
+      restoreStagedBackup,
+      discardStagedBackup,
+    ],
   );
   return <SessionContext value={value}>{children}</SessionContext>;
 }

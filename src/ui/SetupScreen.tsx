@@ -3,6 +3,7 @@ import type { SyntheticEvent } from 'react';
 import { useSession } from '../app';
 import { MIN_PASSPHRASE_CODEPOINTS, normalizePassphrase, passphraseLength } from '../crypto';
 import { setupErrorMessage } from './error-messages';
+import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
 import { PassphraseInput } from './PassphraseInput';
 
 export function SetupScreen() {
@@ -12,6 +13,7 @@ export function SetupScreen() {
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const flow = useBackupFlow();
 
   const clearInputs = () => {
     if (phraseRef.current) phraseRef.current.value = '';
@@ -50,6 +52,15 @@ export function SetupScreen() {
     }
   };
 
+  if (flow.isOpen) {
+    return (
+      <main>
+        <h1>Restaurar un backup</h1>
+        <OpenBackupFlow flow={flow} />
+      </main>
+    );
+  }
+
   return (
     <main>
       <h1>Creá tu bóveda</h1>
@@ -81,6 +92,12 @@ export function SetupScreen() {
           {busy ? 'Generando clave…' : 'Crear bóveda'}
         </button>
       </form>
+      <section className="backup-section">
+        <p className="hint">¿Ya tenés un backup? Restauralo en lugar de crear una bóveda nueva.</p>
+        <button type="button" className="secondary" disabled={busy} onClick={flow.open}>
+          Restaurar un backup
+        </button>
+      </section>
     </main>
   );
 }

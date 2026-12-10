@@ -20,6 +20,7 @@ Otros scripts: `npm run typecheck`, `npm run lint`, `npm run preview`.
 - La frase pasa por NFC y PBKDF2-SHA256 (600.000 iteraciones) y deriva una clave AES-GCM-256 no extraíble. La clave solo existe en memoria y se descarta al bloquear.
 - Cada registro se cifra con un IV nuevo y con AAD `billetera/v1/<colección>/<id>`: no se puede mover un blob a otro registro sin que falle la autenticación.
 - No hay recuperación: si se olvida la frase, los datos se pierden. Hay que hacer backups.
+- El backup es un `.json` cifrado con la misma frase (y la misma clave) de la bóveda: en claro solo van el formato, los parámetros del KDF y el verificador. Restaurarlo reemplaza todo, de forma atómica y con confirmación. Conviene probar cada tanto que el backup abre.
 - La amenaza principal es la cadena de suministro: dependencias mínimas, `ignore-scripts`, actions fijadas por SHA, `npm audit` en CI.
 - CSP estricta (`script-src 'self'`, sin inline) y service worker con actualización manual: nunca se actualiza solo.
 - La bóveda solo se crea desde la app instalada en el inicio (en desarrollo, con `VITE_ALLOW_BROWSER=true`; el flag no tiene efecto en producción).

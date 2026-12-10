@@ -3,7 +3,13 @@ import { useSession } from './session';
 import type { VaultSnapshot, VaultStore } from './vault-store';
 
 const noopSubscribe = (): (() => void) => () => undefined;
-const EMPTY_SNAPSHOT: VaultSnapshot = { accounts: [], categories: [], cards: [], transactions: [] };
+const EMPTY_SNAPSHOT: VaultSnapshot = {
+  accounts: [],
+  categories: [],
+  cards: [],
+  transactions: [],
+  lastBackupOn: null,
+};
 const getEmpty = (): VaultSnapshot => EMPTY_SNAPSHOT;
 
 /** Solo válido con la sesión desbloqueada: si no, lanza. */

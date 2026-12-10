@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useSession } from '../app';
 import { unlockErrorMessage } from './error-messages';
+import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
 import { PassphraseInput } from './PassphraseInput';
 
 export function UnlockScreen() {
@@ -11,6 +12,8 @@ export function UnlockScreen() {
   const [error, setError] = useState<string | null>(() =>
     carriedError === null ? null : unlockErrorMessage(carriedError),
   );
+
+  const flow = useBackupFlow();
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -27,6 +30,15 @@ export function UnlockScreen() {
       setBusy(false);
     }
   };
+
+  if (flow.isOpen) {
+    return (
+      <main>
+        <h1>Restaurar un backup</h1>
+        <OpenBackupFlow flow={flow} />
+      </main>
+    );
+  }
 
   return (
     <main>
@@ -46,6 +58,11 @@ export function UnlockScreen() {
           {busy ? 'Desbloqueando…' : 'Desbloquear'}
         </button>
       </form>
+      <section className="backup-section">
+        <button type="button" className="secondary" disabled={busy} onClick={flow.open}>
+          Restaurar un backup
+        </button>
+      </section>
     </main>
   );
 }
