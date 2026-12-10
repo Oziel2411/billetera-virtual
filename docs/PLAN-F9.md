@@ -1,9 +1,9 @@
 # Plan de implementación — F9 (Importar movimientos de Mercado Pago)
 
 > Producto: `docs/PLAN.md:99` (F9) y `docs/PLAN.md` §3 (Mercado Pago: archivo, nunca la API). Base técnica: `docs/PLAN-F2.md` (movimientos y falla cerrada), `docs/PLAN-F4b.md` (`dataVersion` 3) y `docs/PLAN-F8.md` (backup, colecciones por versión).
-> Alcance: leer el reporte CSV de dinero en cuenta de Mercado Pago en el iPhone; mostrar lo que todavía no está cargado; resolver cada fila con una categoría, con "ya lo cargué" o con "ignorar"; guardar en lotes atómicos; recordar lo procesado para no repetirlo; `dataVersion` 4.
+> Alcance: leer el reporte CSV de dinero en cuenta de Mercado Pago en el iPhone; mostrar lo que todavía no está cargado; resolver cada fila con una categoría, con "ya lo cargué" o con "ignorar"; guardar en lotes atómicos; recordar lo procesado para no repetirlo; `dataVersion` 5 (la 4 es de F4c, `docs/PLAN-F4c.md`).
 > **Fuera de alcance:** la API de Mercado Pago o de cualquier banco (`PLAN.md` §3), reportes de bancos (se suman cuando haya un archivo de ejemplo), transferencias entre cuentas propias como entidad, categorizar solo por comercio (este reporte no trae comercio), compras con tarjeta de crédito (van por el resumen de la tarjeta), USD.
-> Estado al 10/12/2026: el usuario aprobó las nueve decisiones. **Se implementa cuando se cumplan dos cosas:** F8a en `main` (§6) y las verificaciones V1 a V4 del §0 hechas.
+> Estado al 10/12/2026: el usuario aprobó las nueve decisiones. **Se implementa cuando se cumplan dos cosas:** F8a y F4c en `main` (§6) y las verificaciones V1 a V4 del §0 hechas.
 
 ---
 
@@ -44,7 +44,7 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 | 3 | Reintegro de una compra **ya importada** en un archivo anterior | Se muestra como pendiente, con la pista "Reintegro de un gasto que ya cargaste". Si el monto es igual, se recomienda **"Anular el gasto"**, que borra ese movimiento. También se puede cargar como ingreso o ignorar | Cargarlo siempre como ingreso | El par de compra y reintegro puede quedar partido entre dos reportes. Anular deja los totales igual que si la compra nunca hubiera existido, que es lo que pasó |
 | 4 | Transferencias entre tus cuentas | Botón **"Ignorar"**: no se crea ningún movimiento, y la fila queda recordada para no volver a mostrarse | Crear una entidad "transferencia entre cuentas" | La app no tiene ese concepto. Cargar una transferencia como gasto o ingreso inflaría los dos lados. Si hace falta, es una fase propia |
 | 5 | Lo que ya cargaste a mano | La app **sugiere** el movimiento que coincide (mismo monto, ±1 día) y **vos confirmás** "Ya lo cargué". Nunca se vinculan solos | Vincular automáticamente si hay un solo candidato | Dos gastos del mismo monto en días seguidos son comunes (un café, un boleto). Un vínculo equivocado haría desaparecer un gasto real |
-| 6 | Cómo se recuerda lo procesado | **Una colección nueva, `importRows`, y `DATA_VERSION` 4.** Borrar un movimiento importado borra también su marca, y la fila vuelve a pendientes | (b) Un campo en el movimiento. (c) Una lista en `settings` | (b) no cubre lo ignorado, que no tiene movimiento. (c) crece sin límite y se reescribe entera. La versión sube porque una app anterior exportaría backups sin la colección nueva (F8 solo exporta las que conoce), y al restaurarlos se perdería. Con la v4 en disco, esa app pide actualizar |
+| 6 | Cómo se recuerda lo procesado | **Una colección nueva, `importRows`, y sube `DATA_VERSION`** (a 5: la 4 es de F4c). Borrar un movimiento importado borra también su marca, y la fila vuelve a pendientes | (b) Un campo en el movimiento. (c) Una lista en `settings` | (b) no cubre lo ignorado, que no tiene movimiento. (c) crece sin límite y se reescribe entera. La versión sube porque una app anterior exportaría backups sin la colección nueva (F8 solo exporta las que conoce), y al restaurarlos se perdería. Con la v5 en disco, esa app pide actualizar |
 | 7 | Formatos | **Solo este reporte de Mercado Pago**, reconocido por su encabezado exacto. Los bancos se suman con un parser propio cada uno, cuando haya un archivo de ejemplo | Mapeo genérico de columnas, como dice `PLAN.md` §3 | Este plan se aparta de `PLAN.md` §3. El mapeo genérico no resuelve la falta de descripción, y aceptar "cualquier CSV" hace imposible fallar cerrado: un parser fijo sabe exactamente qué esperar y se testea contra eso |
 | 8 | Navegación | El encabezado de Home pasa a tener **Tarjetas, Más y Bloquear**. **Más** abre una pantalla con **Backup** e **Importar de Mercado Pago** (y, a futuro, Estadísticas) | Un cuarto botón en el encabezado | Con cuatro botones, el encabezado no entra en 375 px. F8a hoy agrega "Backup" al encabezado: F9 lo mueve a Más (§6) |
 | 9 | Orden | F9 **después de F8a**, y **antes de F5–F7** | Después de F7, como dice `PLAN.md` | Importar mete muchos movimientos de una vez y sube `dataVersion`: conviene tener backup antes. Adelantarla a F5–F7 responde a lo que más te cuesta hoy, que es seguirle el rastro a Mercado Pago |
@@ -126,9 +126,10 @@ export interface ImportRow {
 - `refunded` marca las dos filas de un par anulado y la fila del reintegro cuando se anuló el gasto.
 - Va cifrado como cualquier registro. El `SOURCE_ID` nunca queda en claro en el disco (test 13).
 
-### `VaultStore` (`DATA_VERSION = 4`)
-- La colección `importRows` se carga en `load()` y entra en `VaultSnapshot.importRows`. La migración de `settings` a la v4 es la genérica de F4a, sin cambios.
-- **Invariante:** no puede haber un registro `importRows` en disco mientras `settings.dataVersion` sea menor que 4. Se cumple porque `load()` migra antes de emitir, como en F4a y F4b.
+### `VaultStore` (`DATA_VERSION = 5`)
+- **Por qué la 5:** F4c (pagos de resumen) ya está aprobada, se implementa apenas F8a esté en `main`, y usa la 4 para `cardPayments`. F9 además espera las verificaciones V1 a V4. Si igual entrara antes que F4c, F9 toma la 4 y F4c pasa a la 5: la que entra segunda sube un número y agrega el fixture de la otra.
+- La colección `importRows` se carga en `load()` y entra en `VaultSnapshot.importRows`. El nombre del campo tiene que ser igual al de la colección: lo exige un test de F8a, que compara los campos del snapshot con `BACKUP_COLLECTIONS`. La migración de `settings` a la v5 es la genérica de F4a, sin cambios.
+- **Invariante:** no puede haber un registro `importRows` en disco mientras `settings.dataVersion` sea menor que 5. Se cumple porque `load()` migra antes de emitir, como en F4a y F4b.
 - `importBatch(batch, accountId)`:
   1. Valida cada decisión contra el snapshot actual: la clave no está ya en `importRows`, el candidato de "Ya lo cargué" existe y no está vinculado, y la categoría existe y no está archivada. Los movimientos nuevos se arman con `domain.createTransaction`, con las mismas reglas que la carga rápida.
   2. "Anular el gasto" agrega un `delete` del movimiento vinculado.
@@ -160,21 +161,22 @@ export interface ImportRow {
 | `src/domain/import-row.ts` (nuevo) | `ImportRow` y `parseImportRow` |
 | `src/domain/dates.ts` | `instantToLocal(text)` (o el corte de fecha, según V1) |
 | `src/domain/errors.ts`, `index.ts` | Códigos y exports |
-| `src/app/vault-store.ts` | **Compartido con F8a.** `DATA_VERSION = 4`, la colección `importRows`, `importBatch`, `deleteTransaction` con sus marcas y `exportData` con `importRows` |
+| `src/app/vault-store.ts` | **Compartido con F8a y F4c.** `DATA_VERSION = 5`, la colección `importRows`, `importBatch`, `deleteTransaction` con sus marcas y `exportData` con `importRows` |
 | `src/app/use-vault.ts`, `src/app/index.ts` | `EMPTY_SNAPSHOT.importRows = []` y exports |
-| `src/backup/format.ts` | **Compartido con F8a.** La tabla de colecciones por versión: `importRows` es obligatoria desde la v4 (`PLAN-F8.md` §1) |
+| `src/backup/format.ts`, `src/app/backup.ts` | **Compartidos con F8a y F4c.** `'importRows'` en `BACKUP_COLLECTIONS` e `importRows: 5` en `REQUIRED_SINCE` (obligatoria desde la v5). El `switch` exhaustivo de `sealBackup` obliga a tomarla de `exportData()` |
 | `src/ui/MoreScreen.tsx` (nuevo) | Backup e Importar de Mercado Pago (decisión 8) |
 | `src/ui/ImportScreen.tsx` (nuevo) | §3 |
 | `src/ui/HomeScreen.tsx` | **Compartido con F8a.** El botón Backup pasa a **Más** |
-| `src/ui/error-messages.ts` | **Compartido con F8a.** Mensajes de `ImportFormatError` y de `importBatch` |
+| `src/ui/error-messages.ts` | **Compartido con F8a y F4c.** Mensajes de `ImportFormatError` y de `importBatch` |
 | `src/styles.css` | **Compartido con F8a.** Clases nuevas, sin estilos inline |
 | Tests | `mp-report.test.ts`, `reconcile.test.ts` e `import-row.test.ts` (nuevos), y los compartidos `vault-store.test.ts`, `backup.test.ts` y `error-messages.test.ts` |
 | `src/domain/mp-report.fixture.ts` (nuevo) | El CSV inventado de los tests |
 
-### Archivos compartidos con F8a
-F8a se está implementando ahora en otra sesión, y toca `vault-store.ts`, `HomeScreen.tsx`, `error-messages.ts`, `styles.css` y los módulos de backup.
+### Archivos compartidos con F8a y F4c
+- **F8a** está terminada en su rama, sin mergear todavía. Toca `vault-store.ts`, `HomeScreen.tsx`, `error-messages.ts`, `styles.css`, `session.tsx` y los módulos de backup.
+- **F4c** (pagos de resumen, `docs/PLAN-F4c.md`) está aprobada y se implementa después de F8a. Toca `vault-store.ts`, `CardsScreen.tsx`, `error-messages.ts` y los módulos de backup, y usa `dataVersion` 4.
 
-**Regla:** F9 se implementa recién cuando F8a esté en `main`, y su rama parte de ese `main`. No hace falta pedirle nada a la sesión de F8a: el cambio del botón Backup a Más lo hace F9 (decisión 8). Además, por la regla de F8 (`PLAN-F8.md` §1, "Regla a futuro"), subir a la v4 agrega a `backup.test.ts` un payload de la v3, sin `importRows`, que tiene que restaurarse bien.
+**Regla:** F9 se implementa recién cuando F8a y F4c estén en `main`, y su rama parte de ese `main`. No hace falta pedirles nada a esas sesiones: el cambio del botón Backup a Más lo hace F9 (decisión 8). Además, por la regla de F8 (`PLAN-F8.md` §1, "Regla a futuro"), subir a la v5 agrega a `backup.test.ts` un payload de la v4 (con `cardPayments` y sin `importRows`), que tiene que restaurarse bien.
 
 ---
 
@@ -217,11 +219,11 @@ Todos con el CSV inventado. **Ningún dato real.**
     - una falla del adapter: el snapshot no cambia.
     - **Nada en claro:** ni el `SOURCE_ID` ni la clave aparecen en la base cruda.
 14. `deleteTransaction` de un movimiento importado borra su marca, y la fila vuelve a pendientes. Con el ingreso de rendimientos vuelven todas.
-15. **Compatibilidad con la v3:** una bóveda v3 con claves desconocidas carga, migra a la v4 y las conserva. Una bóveda nueva siembra la v4.
+15. **Compatibilidad con la v4:** una bóveda v4 con claves desconocidas carga, migra a la v5 y las conserva. Una bóveda nueva siembra la v5.
 
 **`backup.test.ts` (compartido con F8):**
 
-16. La ida y vuelta del backup incluye `importRows`. Un payload v3 sin `importRows` se restaura con `importRows: []`. Un payload v4 sin `importRows` da `CorruptBackupError`.
+16. La ida y vuelta del backup incluye `importRows`. Un payload v4 sin `importRows` se restaura con `importRows: []`. Un payload v5 sin `importRows` da `CorruptBackupError`. El test de F8a que compara los campos del snapshot con `BACKUP_COLLECTIONS` sigue pasando.
 
 **`error-messages.test.ts`:**
 
@@ -233,7 +235,7 @@ Todos con el CSV inventado. **Ningún dato real.**
 
 1. **Implementer:** `typecheck`, `lint`, `test` y `build` en verde. Sin `any`, sin `style={{}}`, sin dependencias nuevas y con la CSP igual.
 2. **Líder:**
-   - revisión del diff, con foco en el parser (falla cerrada), en el invariante de la v4 y en que nada que se ejecute al renderizar pueda lanzar;
+   - revisión del diff, con foco en el parser (falla cerrada), en el invariante de la v5 y en que nada que se ejecute al renderizar pueda lanzar;
    - en el navegador, con `preview` a 375×812 y el CSV inventado:
      - el resumen y los pendientes;
      - una coincidencia;
@@ -261,4 +263,4 @@ Todos con el CSV inventado. **Ningún dato real.**
 4. **Inferencias sin confirmar:** el offset (V1) y los rendimientos (V2) se basan en una muestra. Por eso se verifican antes de implementar, y los rendimientos siempre los confirmás vos.
 5. **Un vínculo equivocado** ("Ya lo cargué" con el movimiento que no era): se deshace borrando el movimiento, y la fila vuelve a pendientes. El movimiento manual se pierde, y hay que volver a cargarlo. Es el costo de no tener edición de movimientos.
 6. **El CSV en claro en el teléfono:** depende de que lo borres (§5).
-7. **Cambio de versión:** `DATA_VERSION` 4 sigue la regla de F4a y F4b (invariante del §4), con el fixture de la v3 que exige F8.
+7. **Cambio de versión:** `DATA_VERSION` 5 sigue la regla de F4a y F4b (invariante del §4), con el fixture de la v4 que exige F8. Si el orden con F4c se invierte, se intercambian los números (§4).
