@@ -31,7 +31,14 @@ import {
 import type { LocalDate, TransactionInput } from '../domain';
 import { DexieAdapter, EncryptedRepo, VaultExistsError } from '../storage';
 import type { StorageAdapter, VaultMeta } from '../storage';
-import { backupReminder, sealBackup, stageBackup, stageBackupWithKey, verifySealed } from './backup';
+import {
+  backupReminder,
+  restoredBackupDate,
+  sealBackup,
+  stageBackup,
+  stageBackupWithKey,
+  verifySealed,
+} from './backup';
 import type { BackupSource, StagedBackup } from './backup';
 import { InstallGuardError, UnsupportedDataVersionError, WrongPassphraseError } from './errors';
 import { restoreVault, unlockVault } from './vault';
@@ -622,5 +629,51 @@ describe('backupReminder', () => {
 
   it('el 28/12/2100 (addDays da null) → ok, sin lanzar', () => {
     expect(backupReminder(d('2100-12-28'), d('2100-12-31'))).toBe('ok');
+  });
+});
+
+describe('restoredBackupDate: la fecha del backup restaurado', () => {
+  const d = (text: string): LocalDate => parseLocalDate(text);
+
+  it('sin backup previo, o con uno más viejo, pasa a ser el día del backup', () => {
+    expect(restoredBackupDate(null, d('2026-12-02'), d('2026-12-10'))).toBe('2026-12-02');
+    expect(restoredBackupDate(d('2026-11-20'), d('2026-12-02'), d('2026-12-10'))).toBe('2026-12-02');
+  });
+
+  it('nunca atrasa la fecha: igual o más nueva → no cambia nada', () => {
+    expect(restoredBackupDate(d('2026-12-02'), d('2026-12-02'), d('2026-12-10'))).toBeNull();
+    expect(restoredBackupDate(d('2026-12-05'), d('2026-12-02'), d('2026-12-10'))).toBeNull();
+  });
+
+  it('nunca pasa de hoy (un reloj adelantado al exportar no apaga el aviso)', () => {
+    expect(restoredBackupDate(null, d('2027-03-01'), d('2026-12-10'))).toBe('2026-12-10');
+    expect(restoredBackupDate(d('2026-12-10'), d('2027-03-01'), d('2026-12-10'))).toBeNull();
+  });
+
+  it('después de restaurar un primer backup (sin lastBackupOn), el aviso pasa a la fecha del archivo', async () => {
+    const { store } = await openVault();
+    await store.createTransaction(baseInput);
+    const exportedOn = parseLocalDate('2026-12-02');
+    const staged = await stageBackupWithKey(await exportText(store, exportedOn), key);
+    const { adapter } = freshDb();
+    await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+    const restored = new VaultStore(adapter, key);
+    await restored.load();
+    expect(restored.getSnapshot().lastBackupOn).toBeNull();
+    expect(backupReminder(restored.getSnapshot().lastBackupOn, d('2026-12-03'))).toBe('never');
+
+    const date = restoredBackupDate(restored.getSnapshot().lastBackupOn, staged.summary.exportedOn, d('2026-12-03'));
+    if (date === null) throw new Error('tendría que haber fecha');
+    await restored.markBackupOn(date);
+    expect(backupReminder(restored.getSnapshot().lastBackupOn, d('2026-12-03'))).toBe('ok');
+    expect(backupReminder(restored.getSnapshot().lastBackupOn, d('2026-12-10'))).toBe('due');
+
+    // Persiste, y lo restaurado no cambió.
+    const reloaded = new VaultStore(adapter, key);
+    await reloaded.load();
+    expect(reloaded.getSnapshot().lastBackupOn).toBe('2026-12-02');
+    expect(sortSnapshot(reloaded.getSnapshot()).transactions).toStrictEqual(
+      sortSnapshot(staged.store.getSnapshot()).transactions,
+    );
   });
 });

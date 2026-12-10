@@ -270,6 +270,22 @@ export async function verifySealed(file: BackupSource, key: CryptoKey, data: Vau
 }
 
 /**
+ * Después de restaurar: el archivo restaurado es un backup válido de exactamente estos datos, del
+ * día en que se exportó. Devuelve la fecha a guardar como `lastBackupOn`, o `null` si no hay que
+ * cambiar nada. Solo avanza la fecha, nunca la atrasa, y nunca pasa de hoy (un reloj mal puesto en
+ * el dispositivo que exportó no puede apagar el aviso).
+ */
+export function restoredBackupDate(
+  current: LocalDate | null,
+  exportedOn: LocalDate,
+  today: LocalDate,
+): LocalDate | null {
+  const date = compareDates(exportedOn, today) > 0 ? today : exportedOn;
+  if (current !== null && compareDates(current, date) >= 0) return null;
+  return date;
+}
+
+/**
  * Recordatorio de backup: `'due'` si pasaron más de 7 días desde el último. Si sumar 7 días sale
  * del rango de fechas (fines de 2100), `'ok'`: hoy no puede ser posterior.
  */

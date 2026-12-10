@@ -181,10 +181,14 @@ export class VaultStore {
 
   /** Guarda `lastBackupOn` = hoy (`now` en Buenos Aires). No cambia `dataVersion`. */
   markBackup(now: Date): Promise<void> {
+    return this.markBackupOn(domain.todayIn(now));
+  }
+
+  /** Guarda `lastBackupOn` = `date`. Al restaurar, es el día en que se exportó el backup. */
+  markBackupOn(lastBackupOn: LocalDate): Promise<void> {
     return this.enqueue(async () => {
       const current = this.settingsRecord;
       if (current === null) throw new Error('La bóveda no está cargada.');
-      const lastBackupOn = domain.todayIn(now);
       const next: VaultSettings = { ...current, lastBackupOn };
       const op = await this.settings.preparePut(next);
       await this.commit([op], (s) => ({ ...s, lastBackupOn }));

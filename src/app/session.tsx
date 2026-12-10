@@ -2,8 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import { RestoreFailedError } from '../backup';
 import { isRecord, todayIn } from '../domain';
+import type { LocalDate } from '../domain';
 import { DexieAdapter, VaultExistsError } from '../storage';
-import { sealBackup, stageBackup as stageBackupFile, verifySealed } from './backup';
+import { restoredBackupDate, sealBackup, stageBackup as stageBackupFile, verifySealed } from './backup';
 import type { BackupSource, DeviceState, PreparedBackup, StagedBackup, StagedSummary } from './backup';
 import { InstallGuardError, NoVaultError } from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
@@ -66,6 +67,23 @@ function currentInstallContext(): InstallContext {
   };
 }
 
+/**
+ * Después de restaurar, `lastBackupOn` pasa a ser el día del backup restaurado: ese archivo existe y
+ * es un backup válido de estos datos. Es una escritura aparte, después de validar y escribir lo
+ * del backup: no cambia lo restaurado. Si falla, se ignora y el aviso sigue (falla del lado seguro).
+ */
+function markRestoredBackup(exportedOn: LocalDate): (store: VaultStore) => Promise<void> {
+  return async (store) => {
+    const date = restoredBackupDate(store.getSnapshot().lastBackupOn, exportedOn, todayIn(new Date()));
+    if (date === null) return;
+    try {
+      await store.markBackupOn(date);
+    } catch {
+      // El dato restaurado ya está a salvo: solo queda el aviso.
+    }
+  };
+}
+
 /** El staging quedó viejo: lo descartaron (bloqueo, cancelar) mientras se validaba. */
 class StagingDiscardedError extends Error {
   override readonly name = 'StagingDiscardedError';
@@ -118,11 +136,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStaged(false);
   }, []);
 
-  /** Carga los datos ANTES de desbloquear. Si falla, no queda clave ni store. */
+  /**
+   * Carga los datos ANTES de desbloquear. Si falla, no queda clave ni store. `afterLoad` corre con
+   * el store ya cargado y antes de mostrarlo (al restaurar, para que Home no parpadee).
+   */
   const open = useCallback(
-    async (key: CryptoKey) => {
+    async (key: CryptoKey, afterLoad?: (store: VaultStore) => Promise<void>) => {
       const store = new VaultStore(adapter, key);
       await store.load();
+      if (afterLoad !== undefined) await afterLoad(store);
       keyRef.current = key;
       storeRef.current = store;
       setCarriedError(null);
@@ -281,7 +303,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       setStatus('restoring');
       try {
-        await open(staging.key);
+        await open(staging.key, markRestoredBackup(staging.summary.exportedOn));
       } catch (error) {
         setCarriedError(error);
         setStatus('locked');
