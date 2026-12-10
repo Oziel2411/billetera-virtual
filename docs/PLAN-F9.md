@@ -3,7 +3,7 @@
 > Producto: `docs/PLAN.md:99` (F9) y `docs/PLAN.md` §3 (Mercado Pago: archivo, nunca la API). Base técnica: `docs/PLAN-F2.md` (movimientos y falla cerrada), `docs/PLAN-F4b.md` (`dataVersion` 3) y `docs/PLAN-F8.md` (backup, colecciones por versión).
 > Alcance: leer el reporte CSV de dinero en cuenta de Mercado Pago en el iPhone; mostrar lo que todavía no está cargado; resolver cada fila con una categoría, con "ya lo cargué" o con "ignorar"; guardar en lotes atómicos; recordar lo procesado para no repetirlo; `dataVersion` 4.
 > **Fuera de alcance:** la API de Mercado Pago o de cualquier banco (`PLAN.md` §3), reportes de bancos (se suman cuando haya un archivo de ejemplo), transferencias entre cuentas propias como entidad, categorizar solo por comercio (este reporte no trae comercio), compras con tarjeta de crédito (van por el resumen de la tarjeta), USD.
-> Estado al 10/12/2026: plan escrito con F8a en implementación en otra sesión. **No se implementa nada hasta que el usuario lo apruebe.**
+> Estado al 10/12/2026: el usuario aprobó las nueve decisiones. **Se implementa cuando se cumplan dos cosas:** F8a en `main` (§6) y las verificaciones V1 a V4 del §0 hechas.
 
 ---
 
@@ -33,7 +33,9 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 
 ---
 
-## 1. Decisiones a confirmar (antes de implementar)
+## 1. Decisiones (confirmadas)
+
+> Aprobadas por el usuario el 10/12/2026, tal como están.
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
