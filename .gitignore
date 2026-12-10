@@ -12,3 +12,5 @@ plan-desarrollo.md
 # Datos personales: el repo va a ser publico
 HANDOFF.md
 prompt-claude-code.md
+# Exportes reales de bancos y billeteras (los tests usan datos inventados)
+Reportes/
