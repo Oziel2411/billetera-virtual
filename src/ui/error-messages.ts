@@ -36,6 +36,7 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'invalid-day': 'El día tiene que estar entre 1 y 31.',
   'invalid-statement-dates': 'Esas fechas no sirven para este resumen.',
   'invalid-amount': 'El monto no es válido.',
+  'invalid-installments': 'Elegí entre 1 y 72 cuotas, y un monto de al menos 1 centavo por cuota.',
   'invalid-date': 'La fecha no es válida.',
   'invalid-icon': 'El ícono no es válido.',
   'note-too-long': 'La nota es demasiado larga.',
@@ -100,6 +101,8 @@ export function draftErrorMessage(error: DraftError): string {
   switch (error.field) {
     case 'amount':
       return AMOUNT_MESSAGES[error.reason];
+    case 'installments':
+      return 'Elegí una cantidad de cuotas entre 1 y 72.';
     case 'category':
       return 'Elegí una categoría.';
     case 'source':
@@ -128,6 +131,8 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
       return 'El monto no es válido.';
     case 'invalid-date':
       return 'La fecha no es válida.';
+    case 'invalid-installments':
+      return VALIDATION_MESSAGES['invalid-installments'];
     case 'note-too-long':
       return 'La nota puede tener hasta 200 caracteres.';
     case 'unknown-account':

@@ -18,7 +18,10 @@ import {
 
 export type TransactionSource =
   | { readonly kind: 'account'; readonly accountId: string }
-  | { readonly kind: 'card'; readonly cardId: string };
+  | { readonly kind: 'card'; readonly cardId: string; readonly installments: number }; // 1 = un pago
+
+/** Máximo de cuotas de una compra con tarjeta. */
+export const MAX_INSTALLMENTS = 72;
 
 /** Siempre `amountMinor > 0`: gasto o ingreso lo define `Category.kind`. */
 export interface Transaction {
@@ -52,7 +55,16 @@ function parseSource(source: Record<string, unknown>): TransactionSource {
   if (kind === 'account') {
     return { ...source, kind, accountId: readString(source, 'transaction.source', 'accountId') };
   }
-  return { ...source, kind, cardId: readString(source, 'transaction.source', 'cardId') };
+  return {
+    ...source,
+    kind,
+    cardId: readString(source, 'transaction.source', 'cardId'),
+    // Un registro de F4a no trae cuotas: vale un pago.
+    installments:
+      source['installments'] === undefined
+        ? 1
+        : readSafeInt(source, 'transaction.source', 'installments', { min: 1, max: MAX_INSTALLMENTS }),
+  };
 }
 
 /** Valida la forma de un registro guardado. Preserva las claves desconocidas (también en `source`). */
@@ -99,6 +111,14 @@ function checkSource(
     if (account.archived && changed) throw new ValidationError('archived-account');
     if (input.currency !== account.currency) throw new ValidationError('currency-mismatch');
     return;
+  }
+  if (
+    !Number.isSafeInteger(source.installments) ||
+    source.installments < 1 ||
+    source.installments > MAX_INSTALLMENTS ||
+    input.amountMinor < source.installments
+  ) {
+    throw new ValidationError('invalid-installments');
   }
   const card = ctx.cards.find((candidate) => candidate.id === source.cardId);
   if (card === undefined) throw new ValidationError('unknown-card');

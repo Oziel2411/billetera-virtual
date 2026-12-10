@@ -21,7 +21,7 @@ function mkCard(closingDay: number, dueDay: number): Card {
 }
 
 function purchase(id: string, on: string, amountMinor: number, currency: Currency, cardId = 'k1'): Transaction {
-  return { id, date: date(on), amountMinor, currency, categoryId: 'c', note: '', source: { kind: 'card', cardId } };
+  return { id, date: date(on), amountMinor, currency, categoryId: 'c', note: '', source: { kind: 'card', cardId, installments: 1 } };
 }
 
 describe('closingOf / dueOf', () => {

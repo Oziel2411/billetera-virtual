@@ -96,7 +96,7 @@ describe('parsers', () => {
 
   it('parseTransaction acepta kind card con cardId y preserva claves desconocidas', () => {
     const tx = createTransaction(T1, input, ctx);
-    const raw = { ...tx, source: { kind: 'card', cardId: K1, extra: 1 } };
+    const raw = { ...tx, source: { kind: 'card', cardId: K1, extra: 1, installments: 3 } };
     expect(parseTransaction(raw)).toStrictEqual(raw);
   });
 
@@ -228,16 +228,57 @@ describe('transactionsOfMonth', () => {
 });
 
 describe('movimientos con tarjeta', () => {
-  const cardInput: TransactionInput = { ...input, source: { kind: 'card', cardId: K1 } };
+  const cardInput: TransactionInput = { ...input, source: { kind: 'card', cardId: K1, installments: 1 } };
 
   it('caso feliz en ARS y en USD', () => {
-    expect(createTransaction(T1, cardInput, ctx).source).toStrictEqual({ kind: 'card', cardId: K1 });
+    expect(createTransaction(T1, cardInput, ctx).source).toStrictEqual({ kind: 'card', cardId: K1, installments: 1 });
     expect(createTransaction(T1, { ...cardInput, currency: 'USD' }, ctx).currency).toBe('USD');
   });
 
   it('unknown-card y archived-card', () => {
     expect(codeOf(() => createTransaction(T1, cardInput, { ...ctx, cards: [] }))).toBe('unknown-card');
     expect(codeOf(() => createTransaction(T1, cardInput, { ...ctx, cards: [archiveCard(card)] }))).toBe('archived-card');
+  });
+
+  it('parseTransaction: sin installments vale 1; fuera de 1..72 o no entero falla', () => {
+    const base = createTransaction(T1, cardInput, ctx);
+    const raw = { ...base, source: { kind: 'card', cardId: K1 } };
+    expect(parseTransaction(raw).source).toStrictEqual({ kind: 'card', cardId: K1, installments: 1 });
+    for (const installments of [0, 73, 1.5, '3', null, -1]) {
+      expect(() => parseTransaction({ ...base, source: { kind: 'card', cardId: K1, installments } })).toThrow(
+        InvalidEntityError,
+      );
+    }
+    expect(parseTransaction({ ...base, source: { kind: 'card', cardId: K1, installments: 72 } }).source).toStrictEqual({
+      kind: 'card',
+      cardId: K1,
+      installments: 72,
+    });
+  });
+
+  it('check: invalid-installments con 0, 73, no entero y monto menor a las cuotas', () => {
+    const withCount = (installments: number, amountMinor = 100_000): TransactionInput => ({
+      ...cardInput,
+      amountMinor,
+      source: { kind: 'card', cardId: K1, installments },
+    });
+    expect(codeOf(() => createTransaction(T1, withCount(0), ctx))).toBe('invalid-installments');
+    expect(codeOf(() => createTransaction(T1, withCount(73), ctx))).toBe('invalid-installments');
+    expect(codeOf(() => createTransaction(T1, withCount(1.5), ctx))).toBe('invalid-installments');
+    expect(codeOf(() => createTransaction(T1, withCount(3, 2), ctx))).toBe('invalid-installments');
+    expect(createTransaction(T1, withCount(3, 3), ctx).source).toStrictEqual({ kind: 'card', cardId: K1, installments: 3 });
+    expect(createTransaction(T1, withCount(72), ctx).source).toStrictEqual({ kind: 'card', cardId: K1, installments: 72 });
+  });
+
+  it('updateTransaction pasa de 1 a 3 cuotas y conserva claves desconocidas', () => {
+    const base = createTransaction(T1, cardInput, ctx);
+    const prev: Transaction = { ...base, source: { ...base.source, ...{ extra: 1 } } };
+    const next = updateTransaction(prev, { ...cardInput, source: { kind: 'card', cardId: K1, installments: 3 } }, ctx);
+    expect(next.source).toStrictEqual({ kind: 'card', cardId: K1, extra: 1, installments: 3 });
+  });
+
+  it('con cuenta no hay cuotas', () => {
+    expect(createTransaction(T1, input, ctx).source).toStrictEqual({ kind: 'account', accountId: A1 });
   });
 
   it('un movimiento de una tarjeta archivada se edita sin cambiar de tarjeta', () => {
@@ -247,7 +288,7 @@ describe('movimientos con tarjeta', () => {
     const other = createCard('77777777-7777-4777-8777-777777777777', { name: 'Master', closingDay: 1, dueDay: 10 }, []);
     const archivedOther = archiveCard(other);
     expect(
-      codeOf(() => updateTransaction(prev, { ...cardInput, source: { kind: 'card', cardId: other.id } }, { ...ctx, cards: [card, archivedOther] })),
+      codeOf(() => updateTransaction(prev, { ...cardInput, source: { kind: 'card', cardId: other.id, installments: 1 } }, { ...ctx, cards: [card, archivedOther] })),
     ).toBe('archived-card');
   });
 
@@ -256,13 +297,13 @@ describe('movimientos con tarjeta', () => {
     // Clave desconocida en el source, como la dejaría una versión futura.
     const prev: Transaction = { ...base, source: { ...base.source, ...{ extra: 1 } } };
     const next = updateTransaction(prev, { ...cardInput, note: 'x' }, ctx);
-    expect(next.source).toStrictEqual({ kind: 'card', cardId: K1, extra: 1 });
+    expect(next.source).toStrictEqual({ kind: 'card', cardId: K1, extra: 1, installments: 1 });
   });
 
   it('al cambiar de clase no arrastra el id anterior', () => {
     const onAccount = createTransaction(T1, input, ctx);
     const toCard = updateTransaction(onAccount, cardInput, ctx);
-    expect(toCard.source).toStrictEqual({ kind: 'card', cardId: K1 });
+    expect(toCard.source).toStrictEqual({ kind: 'card', cardId: K1, installments: 1 });
     const back = updateTransaction(toCard, input, ctx);
     expect(back.source).toStrictEqual({ kind: 'account', accountId: A1 });
   });

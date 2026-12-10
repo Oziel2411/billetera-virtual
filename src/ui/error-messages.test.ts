@@ -31,6 +31,7 @@ const CODES: readonly ValidationCode[] = [
   'invalid-day',
   'invalid-statement-dates',
   'invalid-amount',
+  'invalid-installments',
   'invalid-date',
   'invalid-icon',
   'note-too-long',
@@ -42,6 +43,7 @@ describe('mensajes de error', () => {
   it('cada DraftError tiene un mensaje propio', () => {
     const errors: DraftError[] = [
       ...REASONS.map((reason): DraftError => ({ field: 'amount', reason })),
+      { field: 'installments' },
       { field: 'category' },
       { field: 'source' },
     ];

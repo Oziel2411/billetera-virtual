@@ -1,4 +1,5 @@
 import type { Card } from './card';
+import { chargesOf } from './charges';
 import { dateIn, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import { totalsByCurrency } from './money';
@@ -48,7 +49,7 @@ export function statementFor(card: Card, date: LocalDate): YearMonth | null {
   return null;
 }
 
-/** Totales por moneda de las compras de la tarjeta que caen en `period`. Puede lanzar RangeError si desborda. */
+/** Totales por moneda de los cargos (un pago o cuotas) de la tarjeta que caen en `period`. Puede lanzar RangeError si desborda. */
 export function statementTotals(
   card: Card,
   transactions: readonly Transaction[],
@@ -57,8 +58,9 @@ export function statementTotals(
   const items: Money[] = [];
   for (const tx of transactions) {
     if (tx.source.kind !== 'card' || tx.source.cardId !== card.id) continue;
-    if (statementFor(card, tx.date) !== period) continue;
-    items.push({ amountMinor: tx.amountMinor, currency: tx.currency });
+    for (const charge of chargesOf(card, tx)) {
+      if (charge.period === period) items.push({ amountMinor: charge.amountMinor, currency: tx.currency });
+    }
   }
   return totalsByCurrency(items);
 }

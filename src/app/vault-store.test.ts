@@ -336,7 +336,7 @@ describe('VaultStore: escrituras', () => {
   });
 });
 
-describe('VaultStore: tarjetas y dataVersion 2', () => {
+describe('VaultStore: tarjetas, cuotas y dataVersion 3', () => {
   const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
   const visa = { name: 'Visa Galicia', closingDay: 28, dueDay: 8 };
 
@@ -359,14 +359,14 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
   }
 
-  it('una bóveda nueva siembra dataVersion 2 y los mismos 19 registros', async () => {
+  it('una bóveda nueva siembra dataVersion 3 y los mismos 19 registros', async () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
     expect(await adapter.countRecords()).toBe(19);
     expect(store.getSnapshot().cards).toStrictEqual([]);
-    expect(DATA_VERSION).toBe(2);
-    expect((await readSettings(adapter))['dataVersion']).toBe(2);
+    expect(DATA_VERSION).toBe(3);
+    expect((await readSettings(adapter))['dataVersion']).toBe(3);
   });
 
   it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {
@@ -408,7 +408,7 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     const store = new VaultStore(adapter, key);
     await store.load();
     const card = await store.createCard(visa);
-    const source = { kind: 'card', cardId: card.id } as const;
+    const source = { kind: 'card', cardId: card.id, installments: 1 } as const;
     const ars = await store.createTransaction({ ...baseInput, source });
     const usd = await store.createTransaction({ ...baseInput, source, currency: 'USD', amountMinor: 2500 });
     await expectRoundTrip(store, name);
@@ -428,7 +428,7 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
-    const source = { kind: 'card', cardId: 'no-existe' } as const;
+    const source = { kind: 'card', cardId: 'no-existe', installments: 1 } as const;
     expect(await codeOf(store.createTransaction({ ...baseInput, source }))).toBe('unknown-card');
   });
 
@@ -437,10 +437,64 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     const store = new VaultStore(adapter, key);
     await store.load();
     const card = await store.createCard(visa);
-    const source = { kind: 'card', cardId: card.id } as const;
+    const source = { kind: 'card', cardId: card.id, installments: 1 } as const;
     await store.createTransaction({ ...baseInput, source, date: '2026-10-20' });
     await store.setCardDays(card.id, { closingDay: 5, dueDay: 15 }, new Date('2026-12-10T12:00:00Z'));
     expect(store.getSnapshot().cards[0]?.overrides.map((o) => o.period)).toStrictEqual(['2026-09', '2026-10', '2026-11']);
+    await expectRoundTrip(store, name);
+  });
+
+  it('ida y vuelta: compras en 3 y 12 cuotas, en ARS y USD, conservan installments', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    const card = await store.createCard(visa);
+    const three = { kind: 'card', cardId: card.id, installments: 3 } as const;
+    const twelve = { kind: 'card', cardId: card.id, installments: 12 } as const;
+    await store.createTransaction({ ...baseInput, source: three, amountMinor: 10_000_000 });
+    await store.createTransaction({ ...baseInput, source: twelve, currency: 'USD', amountMinor: 120_001 });
+    await expectRoundTrip(store, name);
+    const reloaded = new VaultStore(reopen(name), key);
+    await reloaded.load();
+    const installments = reloaded
+      .getSnapshot()
+      .transactions.map((t) => (t.source.kind === 'card' ? t.source.installments : 0))
+      .sort((a, b) => a - b);
+    expect(installments).toStrictEqual([3, 12]);
+    expect(await codeOf(store.createTransaction({ ...baseInput, source: { ...three, installments: 73 } }))).toBe(
+      'invalid-installments',
+    );
+  });
+
+  it('una bóveda v2 con compras de F4a (sin installments) carga con 1, migra a v3 y conserva claves desconocidas', async () => {
+    const { adapter, name } = freshDb();
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    const card = await seeded.createCard(visa);
+    const settings = anyRepo(adapter, 'settings');
+    await settings.put({ id: SETTINGS_ID, dataVersion: 2, futuro: { x: 1 } });
+    await anyRepo(adapter, 'transactions').put({
+      id: '99999999-9999-4999-8999-999999999999',
+      date: '2026-11-30',
+      amountMinor: 5000,
+      currency: 'ARS',
+      categoryId: groceriesId,
+      note: 'Forma de F4a',
+      source: { kind: 'card', cardId: card.id, extra: 'x' },
+    });
+    expect((await readSettings(adapter))['dataVersion']).toBe(2);
+
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().transactions[0]?.source).toStrictEqual({
+      kind: 'card',
+      cardId: card.id,
+      extra: 'x',
+      installments: 1,
+    });
+    const after = await readSettings(adapter);
+    expect(after['dataVersion']).toBe(3);
+    expect(after['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
 
@@ -462,7 +516,7 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     });
   }
 
-  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v2 conservando claves', async () => {
+  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v3 conservando claves', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     expect((await readSettings(adapter))['dataVersion']).toBe(1);
@@ -474,12 +528,12 @@ describe('VaultStore: tarjetas y dataVersion 2', () => {
     expect(store.getSnapshot().cards).toStrictEqual([]);
 
     const settings = await readSettings(adapter);
-    expect(settings['dataVersion']).toBe(2);
+    expect(settings['dataVersion']).toBe(3);
     expect(settings['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
 
-  it('si la migración falla, load lanza y settings sigue en v1 (nada de v2 en disco)', async () => {
+  it('si la migración falla, load lanza y settings sigue en v1 (nada de v3 en disco)', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     const flaky = new FlakyAdapter(reopen(name));

@@ -17,7 +17,7 @@ import type { StorageAdapter, WriteOp } from '../storage';
 import { CorruptDataError, UnsupportedDataVersionError } from './errors';
 
 /** 2: tarjetas y compras con tarjeta (F4a). */
-export const DATA_VERSION = 2;
+export const DATA_VERSION = 3;
 
 export interface VaultSnapshot {
   readonly accounts: readonly Account[];

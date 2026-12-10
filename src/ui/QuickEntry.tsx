@@ -5,7 +5,9 @@ import {
   orderAccounts,
   orderCards,
   orderCategories,
+  parseInstallments,
   previewAmount,
+  previewInstallments,
   sourceForKind,
   suggestSource,
 } from '../app';
@@ -13,11 +15,14 @@ import type { Draft, VaultSnapshot, VaultStore } from '../app';
 import { formatDayLabel, formatMonthLabel, formatMoney, isLocalDate, statementFor, todayIn } from '../domain';
 import type { CategoryKind, Currency, TransactionSource } from '../domain';
 import { draftErrorMessage, transactionErrorMessage } from './error-messages';
+import { describeInstallments } from './installments-text';
 
 interface QuickEntryProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
 }
+
+const INSTALLMENT_CHOICES = [3, 6, 12] as const;
 
 function sameSource(a: TransactionSource | null, b: TransactionSource): boolean {
   if (a === null) return false;
@@ -33,9 +38,11 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
     categoryId: null,
     source: suggestSource(snapshot.transactions, snapshot.accounts, snapshot.cards),
     currency: 'ARS',
+    installmentsText: '1',
     date: null,
     note: '',
   }));
+  const [showOtherInstallments, setShowOtherInstallments] = useState(false);
   const [showDate, setShowDate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,10 +58,22 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
 
   const previewCurrency = currencyOf(draft);
   const previewMinor = previewAmount(draft.amountText);
-  const preview =
+  const isCard = draft.source?.kind === 'card';
+  const installmentAmounts = isCard ? previewInstallments(draft.amountText, draft.installmentsText) : null;
+  const baseMoney =
     previewMinor !== null && previewCurrency !== null
       ? formatMoney({ amountMinor: previewMinor, currency: previewCurrency })
       : '';
+  const preview =
+    installmentAmounts !== null && installmentAmounts.length > 1 && previewCurrency !== null
+      ? `${baseMoney} · ${describeInstallments(installmentAmounts, previewCurrency)}`
+      : baseMoney;
+  const chosenInstallments = parseInstallments(draft.installmentsText);
+  const otherOpen =
+    showOtherInstallments ||
+    (chosenInstallments === null
+      ? draft.installmentsText !== '1'
+      : chosenInstallments !== 1 && !INSTALLMENT_CHOICES.some((n) => n === chosenInstallments));
 
   function currencyOf(current: Draft): Currency | null {
     const source = current.source;
@@ -65,7 +84,13 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
 
   function chooseSource(source: TransactionSource): void {
     if (sameSource(draft.source, source)) return;
-    update({ source, currency: 'ARS' });
+    setShowOtherInstallments(false);
+    update({ source, currency: 'ARS', installmentsText: '1' });
+  }
+
+  function chooseInstallments(text: string): void {
+    setShowOtherInstallments(false);
+    update({ installmentsText: text });
   }
 
   function update(patch: Partial<Draft>): void {
@@ -99,8 +124,22 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
       const categoryName =
         snapshot.categories.find((category) => category.id === result.input.categoryId)?.name ?? '';
       const amount = formatMoney({ amountMinor: result.input.amountMinor, currency: result.input.currency });
-      setStatus(`Guardado: ${amount} en ${categoryName}${statementSuffix(result.input.source, result.input.date)}`);
-      setDraft((current) => ({ ...current, amountText: '', categoryId: null, note: '', date: null, currency: 'ARS' }));
+      const saved = result.input.source;
+      const count = saved.kind === 'card' ? saved.installments : 1;
+      const how = count > 1 ? ` en ${String(count)} cuotas` : '';
+      setStatus(
+        `Guardado: ${amount}${how} · ${categoryName}${statementSuffix(saved, result.input.date, count)}`,
+      );
+      setDraft((current) => ({
+        ...current,
+        amountText: '',
+        categoryId: null,
+        note: '',
+        date: null,
+        currency: 'ARS',
+        installmentsText: '1',
+      }));
+      setShowOtherInstallments(false);
       setShowDate(false);
     } finally {
       savingRef.current = false;
@@ -108,12 +147,13 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
     }
   }
 
-  function statementSuffix(source: TransactionSource, date: string): string {
+  function statementSuffix(source: TransactionSource, date: string, count: number): string {
     if (source.kind !== 'card' || !isLocalDate(date)) return '';
     const card = snapshot.cards.find((candidate) => candidate.id === source.cardId);
     if (card === undefined) return '';
     const period = statementFor(card, date);
-    return period === null ? ' · sin resumen' : ` · resumen ${formatMonthLabel(period)}`;
+    if (period === null) return ' · sin resumen';
+    return ` · ${count > 1 ? 'desde ' : ''}resumen ${formatMonthLabel(period)}`;
   }
 
   function onSubmit(event: SyntheticEvent): void {
@@ -127,7 +167,9 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
       kind,
       categoryId: null,
       source: sourceForKind(kind, draft.source, snapshot.transactions, snapshot.accounts),
+      installmentsText: '1',
     });
+    setShowOtherInstallments(false);
   }
 
   function openDate(): void {
@@ -209,7 +251,7 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
             type="button"
             className="chip"
             aria-pressed={draft.source?.kind === 'card' && draft.source.cardId === item.id}
-            onClick={() => { chooseSource({ kind: 'card', cardId: item.id }); }}
+            onClick={() => { chooseSource({ kind: 'card', cardId: item.id, installments: 1 }); }}
           >
             <span aria-hidden="true">💳</span> {item.name}
           </button>
@@ -229,6 +271,50 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
               {code}
             </button>
           ))}
+        </div>
+      )}
+
+      {draft.source?.kind === 'card' && (
+        <div className="chips" role="group" aria-label="Cuotas">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={!otherOpen && chosenInstallments === 1}
+            onClick={() => { chooseInstallments('1'); }}
+          >
+            1 pago
+          </button>
+          {INSTALLMENT_CHOICES.map((count) => (
+            <button
+              key={count}
+              type="button"
+              className="chip"
+              aria-pressed={!showOtherInstallments && chosenInstallments === count}
+              onClick={() => { chooseInstallments(String(count)); }}
+            >
+              {String(count)}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={otherOpen}
+            onClick={() => { setShowOtherInstallments(true); }}
+          >
+            Otra
+          </button>
+          {otherOpen && (
+            <input
+              className="installments-input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="2 a 72"
+              aria-label="Cantidad de cuotas"
+              value={draft.installmentsText}
+              onChange={(event) => { update({ installmentsText: event.target.value }); }}
+            />
+          )}
         </div>
       )}
 

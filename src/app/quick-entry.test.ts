@@ -6,7 +6,9 @@ import {
   orderAccounts,
   orderCards,
   orderCategories,
+  parseInstallments,
   previewAmount,
+  previewInstallments,
   sourceForKind,
   suggestSource,
 } from './quick-entry';
@@ -32,10 +34,10 @@ function tx(n: number, accountId: string, date = '2026-12-01'): Transaction {
 const VISA: Card = { id: 'k-visa', name: 'Visa', closingDay: 28, dueDay: 8, archived: false, overrides: [] };
 const AMEX: Card = { id: 'k-amex', name: 'Amex', closingDay: 10, dueDay: 20, archived: false, overrides: [] };
 const acc = (id: string): TransactionSource => ({ kind: 'account', accountId: id });
-const crd = (id: string): TransactionSource => ({ kind: 'card', cardId: id });
+const crd = (id: string): TransactionSource => ({ kind: 'card', cardId: id, installments: 1 });
 
 function ctx(n: number, cardId: string, date = '2026-12-01'): Transaction {
-  return { ...tx(n, 'x', date), source: { kind: 'card', cardId } };
+  return { ...tx(n, 'x', date), source: { kind: 'card', cardId, installments: 1 } };
 }
 
 function day(n: number): string {
@@ -190,6 +192,7 @@ describe('buildTransactionInput', () => {
     categoryId: SUPER.id,
     source: acc(MP.id),
     currency: 'ARS',
+    installmentsText: '1',
     date: null,
     note: ' hola ',
   };
@@ -249,6 +252,33 @@ describe('buildTransactionInput', () => {
     });
   });
 
+  it('con tarjeta lleva installments; con cuenta se ignoran las cuotas', () => {
+    const three = buildTransactionInput({ ...base, source: crd(VISA.id), installmentsText: ' 3 ' }, DEFAULT_ACCOUNTS, [VISA], now);
+    expect(three.ok && three.input.source).toEqual({ kind: 'card', cardId: VISA.id, installments: 3 });
+    const one = buildTransactionInput({ ...base, source: crd(VISA.id) }, DEFAULT_ACCOUNTS, [VISA], now);
+    expect(one.ok && one.input.source).toEqual({ kind: 'card', cardId: VISA.id, installments: 1 });
+    const account = buildTransactionInput({ ...base, installmentsText: 'abc' }, DEFAULT_ACCOUNTS, [VISA], now);
+    expect(account.ok && account.input.source).toEqual(acc(MP.id));
+  });
+
+  it('cuotas inválidas dan field installments, después del monto y antes de la categoría', () => {
+    for (const installmentsText of ['', '0', '73', 'abc', '1,5', '-2']) {
+      const draft = { ...base, source: crd(VISA.id), installmentsText };
+      expect(buildTransactionInput(draft, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
+        ok: false,
+        error: { field: 'installments' },
+      });
+      expect(buildTransactionInput({ ...draft, categoryId: null }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
+        ok: false,
+        error: { field: 'installments' },
+      });
+      expect(buildTransactionInput({ ...draft, amountText: '' }, DEFAULT_ACCOUNTS, [VISA], now)).toEqual({
+        ok: false,
+        error: { field: 'amount', reason: 'empty' },
+      });
+    }
+  });
+
   it('con tarjeta usa la moneda del borrador', () => {
     const ars = buildTransactionInput({ ...base, source: crd(VISA.id) }, DEFAULT_ACCOUNTS, [VISA], now);
     expect(ars.ok && ars.input.currency).toBe('ARS');
@@ -267,5 +297,26 @@ describe('buildTransactionInput', () => {
   it('con date elegida, la respeta', () => {
     const result = buildTransactionInput({ ...base, date: parseLocalDate('2026-11-05') }, DEFAULT_ACCOUNTS, [VISA], now);
     expect(result.ok && result.input.date).toBe('2026-11-05');
+  });
+});
+
+describe('parseInstallments y previewInstallments', () => {
+  it('parseInstallments acepta enteros de 1 a 72', () => {
+    expect(parseInstallments('1')).toBe(1);
+    expect(parseInstallments(' 12 ')).toBe(12);
+    expect(parseInstallments('72')).toBe(72);
+    for (const text of ['', '0', '73', 'abc', '1,5', '1.5', '-1', '007x']) {
+      expect(parseInstallments(text)).toBeNull();
+    }
+  });
+
+  it('previewInstallments reparte con resto, con 1 pago y sin lanzar con texto inválido', () => {
+    expect(previewInstallments('100.000,00', '3')).toEqual([3333334, 3333333, 3333333]);
+    expect(previewInstallments('900,00', '3')).toEqual([30000, 30000, 30000]);
+    expect(previewInstallments('900,00', '1')).toEqual([90000]);
+    expect(previewInstallments('abc', '3')).toBeNull();
+    expect(previewInstallments('900,00', '0')).toBeNull();
+    expect(previewInstallments('900,00', 'x')).toBeNull();
+    expect(previewInstallments('', '')).toBeNull();
   });
 });

@@ -12,6 +12,7 @@ export type ValidationCode =
   | 'invalid-day'
   | 'invalid-statement-dates'
   | 'invalid-amount'
+  | 'invalid-installments'
   | 'invalid-date'
   | 'invalid-icon'
   | 'note-too-long'

@@ -3,17 +3,19 @@ import type { SyntheticEvent } from 'react';
 import { orderCards } from '../app';
 import type { VaultSnapshot, VaultStore } from '../app';
 import {
+  chargesInPeriod,
   closingOf,
   dueOf,
   formatDayLabel,
   formatMoney,
   formatMonthLabel,
+  pendingAfter,
   shiftMonth,
   statementFor,
   statementTotals,
   todayIn,
 } from '../domain';
-import type { Card, Transaction, YearMonth } from '../domain';
+import type { Card, Category, Transaction, YearMonth } from '../domain';
 import { cardErrorMessage } from './error-messages';
 
 interface GuardError {
@@ -85,16 +87,18 @@ interface StatementBlockProps {
   readonly card: Card;
   readonly period: YearMonth;
   readonly transactions: readonly Transaction[];
+  readonly categories: readonly Category[];
   readonly store: VaultStore;
   readonly guard: Guard;
 }
 
-function StatementBlock({ title, card, period, transactions, store, guard }: StatementBlockProps) {
+function StatementBlock({ title, card, period, transactions, categories, store, guard }: StatementBlockProps) {
   const { busy, run, clearError } = guard;
   const target = `${card.id}:${period}`;
   const [editing, setEditing] = useState(false);
   const [closingText, setClosingText] = useState('');
   const [dueText, setDueText] = useState('');
+  const [showDetail, setShowDetail] = useState(false);
 
   const closing = closingOf(card, period);
   const due = dueOf(card, period);
@@ -106,6 +110,21 @@ function StatementBlock({ title, card, period, transactions, store, guard }: Sta
       return null; // desborde: se muestra "Total no disponible"
     }
   }, [card, transactions, period]);
+
+  const charges = useMemo(() => {
+    if (!showDetail) return [];
+    return chargesInPeriod([card], transactions, period).sort((a, b) =>
+      a.transaction.date === b.transaction.date
+        ? a.transaction.id.localeCompare(b.transaction.id) || a.number - b.number
+        : a.transaction.date < b.transaction.date
+          ? -1
+          : 1,
+    );
+  }, [showDetail, card, transactions, period]);
+  const categoryById = useMemo(
+    () => new Map(categories.map((category) => [category.id, category])),
+    [categories],
+  );
 
   function startEditing(): void {
     setClosingText(closing ?? '');
@@ -139,6 +158,42 @@ function StatementBlock({ title, card, period, transactions, store, guard }: Sta
           <p>{formatMoney({ amountMinor: totals.ARS, currency: 'ARS' })}</p>
           {totals.USD !== 0 && <p>{formatMoney({ amountMinor: totals.USD, currency: 'USD' })}</p>}
         </>
+      )}
+      <div className="card-actions">
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={showDetail}
+          onClick={() => { setShowDetail((current) => !current); }}
+        >
+          {showDetail ? 'Ocultar detalle' : 'Ver detalle'}
+        </button>
+      </div>
+      {showDetail && (
+        <div className="statement-detail">
+          {charges.length === 0 ? (
+            <p className="hint">Sin cargos en este resumen.</p>
+          ) : (
+            <ul>
+              {charges.map((charge) => {
+                const tx = charge.transaction;
+                const category = categoryById.get(tx.categoryId);
+                return (
+                  <li key={`${tx.id}:${String(charge.number)}`}>
+                    <span className="charge-main">
+                      <span>{category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`}</span>
+                      <span className="hint">
+                        {formatDayLabel(tx.date)}
+                        {charge.count > 1 ? ` · cuota ${String(charge.number)}/${String(charge.count)}` : ''}
+                      </span>
+                    </span>
+                    <span>{formatMoney({ amountMinor: charge.amountMinor, currency: tx.currency })}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
       <ErrorLine guard={guard} target={target} />
       {editing ? (
@@ -189,11 +244,12 @@ function StatementBlock({ title, card, period, transactions, store, guard }: Sta
 interface CardPanelProps {
   readonly card: Card;
   readonly transactions: readonly Transaction[];
+  readonly categories: readonly Category[];
   readonly store: VaultStore;
   readonly guard: Guard;
 }
 
-function CardPanel({ card, transactions, store, guard }: CardPanelProps) {
+function CardPanel({ card, transactions, categories, store, guard }: CardPanelProps) {
   const { busy, run, clearError } = guard;
   const [editing, setEditing] = useState(false);
   const [nameText, setNameText] = useState('');
@@ -204,6 +260,14 @@ function CardPanel({ card, transactions, store, guard }: CardPanelProps) {
   const open = statementFor(card, todayIn(new Date()));
   const next = open === null ? null : shiftMonth(open, 1);
   const lastClosed = open === null ? null : shiftMonth(open, -1);
+  const pending = useMemo(() => {
+    if (open === null) return null;
+    try {
+      return pendingAfter(card, transactions, open);
+    } catch {
+      return null; // desborde: no se muestra la línea
+    }
+  }, [card, transactions, open]);
   const daysChanged =
     parseDayText(closingDayText) !== card.closingDay || parseDayText(dueDayText) !== card.dueDay;
 
@@ -250,6 +314,7 @@ function CardPanel({ card, transactions, store, guard }: CardPanelProps) {
           card={card}
           period={open}
           transactions={transactions}
+          categories={categories}
           store={store}
           guard={guard}
         />
@@ -260,6 +325,7 @@ function CardPanel({ card, transactions, store, guard }: CardPanelProps) {
           card={card}
           period={next}
           transactions={transactions}
+          categories={categories}
           store={store}
           guard={guard}
         />
@@ -270,9 +336,25 @@ function CardPanel({ card, transactions, store, guard }: CardPanelProps) {
           card={card}
           period={lastClosed}
           transactions={transactions}
+          categories={categories}
           store={store}
           guard={guard}
         />
+      )}
+
+      {pending !== null && (pending.ARS !== 0 || pending.USD !== 0) && (
+        <>
+        <p>
+          En resúmenes siguientes:{' '}
+          {[
+            pending.ARS !== 0 ? formatMoney({ amountMinor: pending.ARS, currency: 'ARS' }) : null,
+            pending.USD !== 0 ? formatMoney({ amountMinor: pending.USD, currency: 'USD' }) : null,
+          ]
+            .filter((text) => text !== null)
+            .join(' · ')}
+        </p>
+        <p className="hint">Cuotas restantes y compras posteriores al cierre.</p>
+        </>
       )}
 
       <ErrorLine guard={guard} target={card.id} />
@@ -422,6 +504,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
           key={card.id}
           card={card}
           transactions={snapshot.transactions}
+          categories={snapshot.categories}
           store={store}
           guard={guard}
         />

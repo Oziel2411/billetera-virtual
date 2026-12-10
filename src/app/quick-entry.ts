@@ -2,6 +2,8 @@ import {
   AmountParseError,
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
+  MAX_INSTALLMENTS,
+  installmentAmounts,
   parseAmountInput,
   todayIn,
 } from '../domain';
@@ -27,6 +29,8 @@ export interface Draft {
   readonly source: TransactionSource | null;
   /** Solo se usa con tarjeta (ARS por defecto); con cuenta manda la moneda de la cuenta. */
   readonly currency: Currency;
+  /** Solo se usa con tarjeta; con cuenta se ignora. Tal cual se tipeó; `'1'` = un pago. */
+  readonly installmentsText: string;
   /** `null` = hoy: se resuelve al guardar. */
   readonly date: LocalDate | null;
   /** Sin trim: lo hace el dominio. */
@@ -35,6 +39,7 @@ export interface Draft {
 
 export type DraftError =
   | { readonly field: 'amount'; readonly reason: AmountParseReason | 'zero' }
+  | { readonly field: 'installments' }
   | { readonly field: 'category' }
   | { readonly field: 'source' };
 
@@ -49,6 +54,29 @@ export function previewAmount(amountText: string): number | null {
   try {
     const minor = parseAmountInput(amountText);
     return minor > 0 ? minor : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Entero de 1 a 72, solo dígitos; `null` en cualquier otro caso. Nunca lanza. */
+export function parseInstallments(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^[0-9]{1,3}$/.test(trimmed)) return null;
+  const value = parseInt(trimmed, 10);
+  return value >= 1 && value <= MAX_INSTALLMENTS ? value : null;
+}
+
+/**
+ * Montos de cada cuota (la primera se lleva el resto), o `null` si el monto o las cuotas son inválidos
+ * (o el monto no alcanza para 1 centavo por cuota). Nunca lanza: se usa en el render.
+ */
+export function previewInstallments(amountText: string, installmentsText: string): number[] | null {
+  const total = previewAmount(amountText);
+  const count = parseInstallments(installmentsText);
+  if (total === null || count === null || total < count) return null;
+  try {
+    return installmentAmounts(total, count);
   } catch {
     return null;
   }
@@ -105,7 +133,7 @@ export function suggestSource(
 ): TransactionSource | null {
   const candidates: TransactionSource[] = [
     ...orderAccounts(accounts).map((account): TransactionSource => ({ kind: 'account', accountId: account.id })),
-    ...orderCards(cards).map((card): TransactionSource => ({ kind: 'card', cardId: card.id })),
+    ...orderCards(cards).map((card): TransactionSource => ({ kind: 'card', cardId: card.id, installments: 1 })),
   ];
   const first = orderAccounts(accounts)[0];
   const fallback: TransactionSource | null =
@@ -146,7 +174,7 @@ export function sourceForKind(
   return current;
 }
 
-/** Valida en el orden visual: monto, categoría, medio de pago. Con cuenta la moneda es la de la cuenta; con tarjeta, la del borrador. `now` resuelve la fecha `null` (hoy en Buenos Aires). */
+/** Valida en el orden visual: monto, cuotas (solo con tarjeta), categoría, medio de pago. Con cuenta la moneda es la de la cuenta; con tarjeta, la del borrador. `now` resuelve la fecha `null` (hoy en Buenos Aires). */
 export function buildTransactionInput(
   draft: Draft,
   accounts: readonly Account[],
@@ -163,8 +191,10 @@ export function buildTransactionInput(
     throw error;
   }
   if (amountMinor === 0) return { ok: false, error: { field: 'amount', reason: 'zero' } };
+  const installments = draft.source?.kind === 'card' ? parseInstallments(draft.installmentsText) : 1;
+  if (installments === null) return { ok: false, error: { field: 'installments' } };
   if (draft.categoryId === null) return { ok: false, error: { field: 'category' } };
-  const resolved = resolveSource(draft, accounts, cards);
+  const resolved = resolveSource(draft, accounts, cards, installments);
   if (resolved === null) return { ok: false, error: { field: 'source' } };
   return {
     ok: true,
@@ -183,6 +213,7 @@ function resolveSource(
   draft: Draft,
   accounts: readonly Account[],
   cards: readonly Card[],
+  installments: number,
 ): { readonly source: TransactionSource; readonly currency: Currency } | null {
   const source = draft.source;
   if (source === null) return null;
@@ -193,5 +224,5 @@ function resolveSource(
   }
   const card = cards.find((candidate) => candidate.id === source.cardId);
   if (card === undefined) return null;
-  return { source: { kind: 'card', cardId: card.id }, currency: draft.currency };
+  return { source: { kind: 'card', cardId: card.id, installments }, currency: draft.currency };
 }

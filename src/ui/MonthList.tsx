@@ -1,19 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
 import type { VaultSnapshot, VaultStore } from '../app';
-import {
-  formatDayLabel,
-  formatMonthLabel,
-  formatMoney,
-  groupByDay,
-  monthOf,
-  monthTotals,
-  shiftMonth,
-  statementFor,
-  todayIn,
-  transactionsOfMonth,
-} from '../domain';
-import type { Card, Currency, MonthTotals, Transaction, YearMonth } from '../domain';
+import { formatDayLabel, formatMonthLabel, formatMoney, monthOf, monthView, shiftMonth, todayIn } from '../domain';
+import type { Card, Charge, Currency, MonthRow, MonthTotals, MonthView, YearMonth } from '../domain';
 import { transactionErrorMessage } from './error-messages';
+import { describeInstallments } from './installments-text';
 
 interface MonthListProps {
   readonly snapshot: VaultSnapshot;
@@ -28,19 +18,54 @@ function totalsLine(totals: MonthTotals, currency: Currency): string {
   return `Gastos ${money(totals.expense[currency], currency)} · Ingresos ${money(totals.income[currency], currency)}`;
 }
 
+/** 'dic 2026'. */
+function shortMonth(period: YearMonth): string {
+  return formatMonthLabel(period).replace(/^(\p{L}{3})\p{L}*/u, '$1');
+}
+
+function periodLabel(period: YearMonth | null): string {
+  return period === null ? 'sin resumen' : formatMonthLabel(period);
+}
+
 /** Medio de pago de la fila. Nunca lanza: una referencia rota da un texto genérico. */
 function sourceLabel(
-  tx: Transaction,
+  row: MonthRow,
   accountById: ReadonlyMap<string, { readonly name: string }>,
   cardById: ReadonlyMap<string, Card>,
 ): string {
-  if (tx.source.kind === 'account') {
-    return accountById.get(tx.source.accountId)?.name ?? 'Cuenta desconocida';
+  const source = row.transaction.source;
+  if (source.kind === 'account') {
+    return accountById.get(source.accountId)?.name ?? 'Cuenta desconocida';
   }
-  const card = cardById.get(tx.source.cardId);
+  const card = cardById.get(source.cardId);
   if (card === undefined) return 'Tarjeta desconocida';
-  const period = statementFor(card, tx.date);
-  return `💳 ${card.name} · ${period === null ? 'sin resumen' : `resumen ${formatMonthLabel(period)}`}`;
+  const first = row.charges[0]?.period ?? null;
+  return `💳 ${card.name} · ${first === null ? 'sin resumen' : `resumen ${formatMonthLabel(first)}`}`;
+}
+
+/** Línea de cuotas y mes en el que suma, solo para compras con tarjeta. Nunca lanza. */
+function installmentsLine(row: MonthRow): string | null {
+  const first = row.charges[0];
+  const last = row.charges[row.charges.length - 1];
+  if (first === undefined || last === undefined) return null;
+  const parts: string[] = [];
+  if (row.charges.length > 1) {
+    const text = describeInstallments(
+      row.charges.map((charge) => charge.amountMinor),
+      row.transaction.currency,
+    );
+    const range =
+      first.period === null || last.period === null
+        ? 'sin resumen'
+        : `resumen ${shortMonth(first.period)} a ${shortMonth(last.period)}`;
+    parts.push(`${text} · ${range}`);
+  }
+  if (row.thisMonth.length === 0) parts.push(`suma en ${periodLabel(first.period)}`);
+  return parts.length === 0 ? null : parts.join(' · ');
+}
+
+function chargeLabel(charge: Charge): string {
+  return charge.count > 1 ? `cuota ${String(charge.number)}/${String(charge.count)}` : 'un pago';
 }
 
 export function MonthList({ snapshot, store }: MonthListProps) {
@@ -50,24 +75,13 @@ export function MonthList({ snapshot, store }: MonthListProps) {
   const [error, setError] = useState<string | null>(null);
   const deletingRef = useRef(false);
 
-  const groups = useMemo(
-    () => groupByDay(transactionsOfMonth(snapshot.transactions, month)),
-    [snapshot.transactions, month],
-  );
-  const hasUsd = useMemo(
-    () => groups.some((group) => group.transactions.some((tx) => tx.currency === 'USD')),
-    [groups],
-  );
-  const totals = useMemo((): MonthTotals | null => {
+  const view = useMemo((): MonthView | null => {
     try {
-      return monthTotals(
-        groups.flatMap((group) => group.transactions),
-        snapshot.categories,
-      );
+      return monthView(month, snapshot.transactions, snapshot.cards, snapshot.categories);
     } catch {
       return null; // desborde: se muestra "Total no disponible"
     }
-  }, [groups, snapshot.categories]);
+  }, [month, snapshot.transactions, snapshot.cards, snapshot.categories]);
   const categoryById = useMemo(
     () => new Map(snapshot.categories.map((category) => [category.id, category])),
     [snapshot.categories],
@@ -108,6 +122,11 @@ export function MonthList({ snapshot, store }: MonthListProps) {
     }
   }
 
+  function categoryLabel(categoryId: string): string {
+    const category = categoryById.get(categoryId);
+    return category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`;
+  }
+
   return (
     <section className="month-list">
       <div className="month-nav">
@@ -121,16 +140,16 @@ export function MonthList({ snapshot, store }: MonthListProps) {
       </div>
 
       <div className="totals">
-        {totals === null ? (
+        {view === null ? (
           <p>Total no disponible</p>
         ) : (
           <>
-            <p>{totalsLine(totals, 'ARS')}</p>
-            {hasUsd && <p>{totalsLine(totals, 'USD')}</p>}
-            {totals.unclassified > 0 && (
+            <p>{totalsLine(view.totals, 'ARS')}</p>
+            {view.hasUsd && <p>{totalsLine(view.totals, 'USD')}</p>}
+            {view.totals.unclassified > 0 && (
               <p className="hint">
-                {String(totals.unclassified)}{" "}
-                {totals.unclassified === 1
+                {String(view.totals.unclassified)}{" "}
+                {view.totals.unclassified === 1
                   ? "movimiento sin categoría válida (no sumado)"
                   : "movimientos sin categoría válida (no sumados)"}
               </p>
@@ -145,52 +164,85 @@ export function MonthList({ snapshot, store }: MonthListProps) {
         </p>
       )}
 
-      {groups.length === 0 ? (
-        <p className="hint">No hay movimientos en {formatMonthLabel(month)}.</p>
+      {view === null ? (
+        <p className="hint">No se pudo armar la lista de {formatMonthLabel(month)}.</p>
       ) : (
-        groups.map((group) => (
-          <div className="day" key={group.date}>
-            <h3>{formatDayLabel(group.date)}</h3>
-            <ul>
-              {group.transactions.map((tx) => {
-                const category = categoryById.get(tx.categoryId);
-                const isIncome = category?.kind === 'income';
-                return (
-                  <li className="tx-row" key={tx.id}>
-                    <div className="tx-main">
-                      <span className="tx-category">
-                        {category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`}
+        <>
+          {view.isEmpty && <p className="hint">No hay movimientos en {formatMonthLabel(month)}.</p>}
+          {view.days.map((day) => (
+            <div className="day" key={day.date}>
+              <h3>{formatDayLabel(day.date)}</h3>
+              <ul>
+                {day.rows.map((row) => {
+                  const tx = row.transaction;
+                  const category = categoryById.get(tx.categoryId);
+                  const isIncome = category?.kind === 'income';
+                  const line = installmentsLine(row);
+                  return (
+                    <li className="tx-row" key={tx.id}>
+                      <div className="tx-main">
+                        <span className="tx-category">{categoryLabel(tx.categoryId)}</span>
+                        {tx.note !== '' && <span className="tx-note">{tx.note}</span>}
+                        <span className="hint">{sourceLabel(row, accountById, cardById)}</span>
+                        {line !== null && <span className="tx-installments">{line}</span>}
+                      </div>
+                      <span className={isIncome ? 'tx-amount income' : 'tx-amount'}>
+                        {isIncome ? '+' : ''}
+                        {money(tx.amountMinor, tx.currency)}
                       </span>
-                      {tx.note !== '' && <span className="tx-note">{tx.note}</span>}
-                      <span className="hint">{sourceLabel(tx, accountById, cardById)}</span>
-                    </div>
-                    <span className={isIncome ? 'tx-amount income' : 'tx-amount'}>
-                      {isIncome ? '+' : ''}
-                      {money(tx.amountMinor, tx.currency)}
-                    </span>
-                    {confirmingId === tx.id ? (
-                      <div className="tx-actions confirming">
-                        <span>¿Borrar?</span>
-                        <button type="button" disabled={busy} onClick={() => void remove(tx.id)}>
-                          Sí
-                        </button>
-                        <button type="button" className="secondary" disabled={busy} onClick={() => { setConfirmingId(null); }}>
-                          No
-                        </button>
+                      {confirmingId === tx.id ? (
+                        <div className="tx-actions confirming">
+                          <span>
+                            {row.charges.length > 1
+                              ? `¿Borrar? Se borran las ${String(row.charges.length)} cuotas`
+                              : '¿Borrar?'}
+                          </span>
+                          <button type="button" disabled={busy} onClick={() => void remove(tx.id)}>
+                            Sí
+                          </button>
+                          <button type="button" className="secondary" disabled={busy} onClick={() => { setConfirmingId(null); }}>
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="tx-actions">
+                          <button type="button" className="secondary" onClick={() => { setConfirmingId(tx.id); }}>
+                            Borrar
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+          {view.otherCharges.length > 0 && (
+            <div className="other-charges">
+              <h3>Cuotas y cargos de otros meses</h3>
+              <ul>
+                {view.otherCharges.map((charge) => {
+                  const tx = charge.transaction;
+                  const cardId = tx.source.kind === 'card' ? tx.source.cardId : '';
+                  const cardName = cardById.get(cardId)?.name ?? 'Tarjeta desconocida';
+                  return (
+                    <li className="tx-row" key={`${tx.id}:${String(charge.number)}`}>
+                      <div className="tx-main">
+                        <span className="tx-category">
+                          💳 {cardName} · {chargeLabel(charge)}
+                        </span>
+                        <span className="hint">
+                          {categoryLabel(tx.categoryId)} · compra del {formatDayLabel(tx.date)}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="tx-actions">
-                        <button type="button" className="secondary" onClick={() => { setConfirmingId(tx.id); }}>
-                          Borrar
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))
+                      <span className="tx-amount">{money(charge.amountMinor, tx.currency)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

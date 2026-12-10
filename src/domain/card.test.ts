@@ -41,7 +41,7 @@ function purchase(id: string, on: string, cardId = 'k1'): Transaction {
     currency: 'ARS',
     categoryId: 'c',
     note: '',
-    source: { kind: 'card', cardId },
+    source: { kind: 'card', cardId, installments: 1 },
   };
 }
 

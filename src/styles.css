@@ -363,3 +363,48 @@ input[type='date'] {
   width: 100%;
   min-width: 0;
 }
+
+/* F4b: cuotas */
+.installments-input {
+  width: 6rem;
+  min-width: 0;
+}
+
+.tx-installments {
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+
+.other-charges h3 {
+  margin: 1rem 0 0.25rem;
+  font-size: 0.95rem;
+  opacity: 0.8;
+}
+
+.other-charges ul,
+.statement-detail ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.statement-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+
+.statement-detail li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--bg);
+  font-size: 0.9rem;
+}
+
+.statement-detail .charge-main {
+  display: grid;
+  min-width: 0;
+}

@@ -16,7 +16,9 @@ export {
   orderAccounts,
   orderCards,
   orderCategories,
+  parseInstallments,
   previewAmount,
+  previewInstallments,
   sourceForKind,
   suggestSource,
 } from './quick-entry';

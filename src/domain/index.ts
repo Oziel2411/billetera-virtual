@@ -45,10 +45,12 @@ export { CurrencyMismatchError, ValidationError } from './errors';
 export type { ValidationCode } from './errors';
 export { CURRENCIES, MAX_AMOUNT_MINOR, add, isCurrency, money, subtract, totalsByCurrency } from './money';
 export type { Currency, Money } from './money';
-export { groupByDay, monthTotals, transactionsOfMonth } from './queries';
-export type { DayGroup, MonthTotals } from './queries';
+export { groupByDay, monthTotals, monthView, transactionsOfMonth } from './queries';
+export type { DayGroup, DayRows, MonthRow, MonthTotals, MonthView } from './queries';
+export { chargesInPeriod, chargesOf, installmentAmounts, pendingAfter } from './charges';
+export type { Charge } from './charges';
 export { closingOf, dueOf, inStatement, statementFor, statementTotals } from './statement';
-export { createTransaction, parseTransaction, updateTransaction } from './transaction';
+export { MAX_INSTALLMENTS, createTransaction, parseTransaction, updateTransaction } from './transaction';
 export type { Transaction, TransactionContext, TransactionInput, TransactionSource } from './transaction';
 export {
   InvalidEntityError,
