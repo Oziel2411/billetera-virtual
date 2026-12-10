@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
+import { CategoryIcon, Icon, IconBadge } from './icons';
 import { orderCards, previewAmount } from '../app';
 import type { VaultSnapshot, VaultStore } from '../app';
 import {
@@ -527,7 +528,10 @@ function StatementBlock({ title, card, period, transactions, categories, payment
                 return (
                   <li key={`${tx.id}:${String(charge.number)}`}>
                     <span className="charge-main">
-                      <span>{category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`}</span>
+                      <span className="charge-name">
+                        <CategoryIcon icon={category?.icon ?? null} size="sm" />
+                        {category === undefined ? 'Categoría desconocida' : category.name}
+                      </span>
                       <span className="hint">
                         {formatDayLabel(tx.date)}
                         {charge.count > 1 ? ` · cuota ${String(charge.number)}/${String(charge.count)}` : ''}
@@ -544,7 +548,8 @@ function StatementBlock({ title, card, period, transactions, categories, payment
       <ErrorLine guard={guard} target={target} />
       {locked && (
         <p className="hint" id={`lock-${target}`}>
-          {ownPaid ? '🔒 Fechas fijas: tiene pagos' : '🔒 Fechas fijas: el resumen siguiente tiene pagos'}
+          <Icon name="lock" className="icon-inline" />
+          {ownPaid ? 'Fechas fijas: tiene pagos' : 'Fechas fijas: el resumen siguiente tiene pagos'}
         </p>
       )}
       {editing && !locked ? (
@@ -658,7 +663,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   return (
     <section className="card-panel">
       <h2>
-        <span aria-hidden="true">💳</span> {card.name}
+        <IconBadge name="credit-card" /> {card.name}
       </h2>
       <p className="hint">
         cierra ~día {String(card.closingDay)} · vence ~día {String(card.dueDay)}
@@ -855,7 +860,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
             onBack();
           }}
         >
-          ‹ Volver
+          <Icon name="chevron-left" /> Volver
         </button>
         <h1>Tarjetas</h1>
       </header>

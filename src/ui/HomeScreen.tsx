@@ -3,6 +3,7 @@ import { backupReminder, useSession, useVault } from '../app';
 import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
 import { CardsScreen } from './CardsScreen';
+import { Icon } from './icons';
 import { MonthList } from './MonthList';
 import { QuickEntry } from './QuickEntry';
 
@@ -39,12 +40,15 @@ export function HomeScreen() {
               setView('cards');
             }}
           >
+            <Icon name="credit-card" />
             Tarjetas
           </button>
           <button type="button" className="secondary" onClick={openBackup}>
+            <Icon name="archive" />
             Backup
           </button>
           <button type="button" className="secondary" onClick={lock}>
+            <Icon name="lock" />
             Bloquear
           </button>
         </div>

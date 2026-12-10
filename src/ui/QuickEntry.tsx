@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
+import { CategoryIcon, Icon } from './icons';
 import {
   buildTransactionInput,
   orderAccounts,
@@ -227,7 +228,8 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
             aria-pressed={draft.categoryId === category.id}
             onClick={() => { update({ categoryId: category.id }); }}
           >
-            <span aria-hidden="true">{category.icon}</span> {category.name}
+            <CategoryIcon icon={category.icon} />
+            <span className="category-name">{category.name}</span>
           </button>
         ))}
       </div>
@@ -253,7 +255,7 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
             aria-pressed={draft.source?.kind === 'card' && draft.source.cardId === item.id}
             onClick={() => { chooseSource({ kind: 'card', cardId: item.id, installments: 1 }); }}
           >
-            <span aria-hidden="true">💳</span> {item.name}
+            <Icon name="credit-card" /> {item.name}
           </button>
         ))}
       </div>

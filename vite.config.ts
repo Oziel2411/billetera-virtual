@@ -36,7 +36,7 @@ export default defineConfig({
       injectRegister: false,
       strategies: 'generateSW',
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,svg,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,png,svg,webmanifest,woff2}'],
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
       },
@@ -47,8 +47,8 @@ export default defineConfig({
         lang: 'es-AR',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#0f172a',
-        theme_color: '#0f172a',
+        background_color: '#140f2d',
+        theme_color: '#1b2956',
         start_url: './',
         scope: './',
         icons: [
