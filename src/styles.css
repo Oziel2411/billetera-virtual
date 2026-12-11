@@ -895,12 +895,6 @@ button:disabled,
     grid-column: 1 / -1;
   }
 
-  .app-header,
-  .history-screen,
-  .summary-screen {
-    max-width: 40rem;
-  }
-
   .cards-screen > .card-panel,
   .cards-screen > .card-new {
     margin-top: 0;
@@ -1060,6 +1054,10 @@ select optgroup {
   justify-self: end;
 }
 
+.tx-row.editable .tx-actions.confirming {
+  grid-column: 1 / -1;
+}
+
 .tx-row.editable .tx-actions button {
   padding-inline: 0.9rem;
 }
@@ -1179,4 +1177,23 @@ select optgroup {
 
 .summary-bar-fill {
   fill: var(--accent);
+}
+
+/* R1 en tablet y escritorio: va al final para ganarle a las reglas base de arriba. */
+@media (max-width: 22.5rem) {
+  .app-header {
+    padding: 0.75rem 0.75rem 0;
+  }
+}
+
+@media (min-width: 48rem) {
+  .app-header {
+    max-width: 40rem;
+    padding: 1.5rem 2rem 0;
+  }
+
+  .history-screen,
+  .summary-screen {
+    max-width: 40rem;
+  }
 }

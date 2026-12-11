@@ -127,7 +127,12 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
   }
 
   function chooseDate(value: string): void {
-    update({ date: isLocalDate(value) ? value : null });
+    if (isLocalDate(value)) {
+      update({ date: value });
+      return;
+    }
+    // Al editar, borrar la fecha en el selector no la pasa a hoy: se queda la que tenía.
+    if (editing === null) update({ date: null });
   }
 
   async function save(): Promise<void> {

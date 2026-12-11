@@ -74,7 +74,7 @@ Estado: `month`, `query`, `categoryId | null`, `sourceKey | null` y `editingId |
 **Edición:** con `editingId`, el Historial reemplaza la lista por:
 - el título "Editar movimiento";
 - un aviso si corresponde (ver abajo);
-- `<QuickEntry key={tx.id} mode={{ kind: 'edit', transaction: tx, onSaved, onCancel }} … />`.
+- `<QuickEntry key={tx.id} mode={{ kind: 'edit', transaction: tx, onSaved }} … />`. **Cancelar** está en el encabezado del Historial, no en el formulario.
 
 Al guardar, vuelve a la lista con un estado (`aria-live`) "Guardado: $ 1.500,00 · Comida · resumen enero 2027". Si el movimiento ya no está en el snapshot (lo borró un restore, por ejemplo), sale del editor y muestra "Ese movimiento ya no existe."
 
@@ -84,7 +84,7 @@ Al guardar, vuelve a la lista con un estado (`aria-live`) "Guardado: $ 1.500,00 
 ```ts
 type EntryMode =
   | { readonly kind: 'create' }
-  | { readonly kind: 'edit'; readonly transaction: Transaction; onSaved(message: string): void; onCancel(): void };
+  | { readonly kind: 'edit'; readonly transaction: Transaction; readonly onSaved: (message: string) => void };
 ```
 - **Borrador inicial:** `draftFromTransaction(tx, snapshot)` (pura, en `src/app/quick-entry.ts`):
   - `kind`: el de la categoría. Si la categoría no existe, `'expense'` y `categoryId: null`, y tenés que elegir una;
@@ -97,6 +97,7 @@ type EntryMode =
 - **Guardar** dice "Guardar cambios". Hay un botón **Cancelar**.
 - Se guarda con `buildTransactionInput` y `store.updateTransaction(id, input)`, con la misma guardia (`useRef` más `busy` y `try/catch/finally`). Los errores salen de `transactionErrorMessage`, que ya cubre `not-found` con "Ese movimiento ya no existe.".
 - Al guardar no se limpia el borrador: se llama a `onSaved` con el mensaje.
+- **La fecha:** en edición, si el selector queda vacío (el "Borrar" del selector de iOS), se conserva la fecha que tenía. En la carga, vacío sigue siendo hoy.
 - **Las cuotas:** como en F4b, los cargos se derivan de la fecha, la tarjeta y la cantidad de cuotas. No hay nada guardado que mover: cambiar las cuotas o la fecha mueve los cargos solos, y el mensaje de guardado dice desde qué resumen suma.
 
 ### 1.5 Resumen (`src/domain/summary.ts` y `SummaryScreen.tsx`, nuevos)
@@ -168,9 +169,12 @@ export function normalizeSearch(text: string): string;
 export function searchAmountPrefix(query: string): string | null;
 /** El monto como texto para comparar: dígitos sin separador de miles, coma y siempre 2 decimales ("1500,50"). */
 export function amountSearchText(amountMinor: number): string;
-export function matchesSearch(tx, cards, query): boolean; // nota, o el comienzo del total o de una cuota
+export interface HistorySearch { readonly text: string; readonly amountPrefix: string | null }
+/** null si la búsqueda está vacía o es solo de espacios. */
+export function createSearch(query: string): HistorySearch | null;
+export function matchesSearch(tx, search: HistorySearch): boolean; // nota, o el comienzo del total o de una cuota
 export interface SearchMonth { readonly month: YearMonth; readonly days: readonly DayRows[] }
-export function searchHistory(txs, cards, query, limit): { readonly months: readonly SearchMonth[]; readonly total: number };
+export function searchHistory(txs, cards, search: HistorySearch, limit): { months; total; shown };
 export function paidPeriodsOf(tx, cards, payments): YearMonth[]; // resúmenes con pagos donde suma la compra
 ```
 - `searchHistory` ordena por fecha descendente, con empate por id (el mismo criterio que `monthView`), corta en `limit` y agrupa por mes y por día. Las filas son `MonthRow` (con `charges` y `thisMonth` vacío), así `TxRow` las pinta igual.
@@ -192,10 +196,10 @@ export function paidPeriodsOf(tx, cards, payments): YearMonth[]; // resúmenes c
 | `src/domain/summary.ts` y `summary.test.ts` (nuevos) | El Resumen | Sí |
 | `src/domain/history.ts` y `history.test.ts` (nuevos) | Búsqueda, filtros y resúmenes pagados | Nuevo |
 | `src/styles.css` | Clases nuevas (`.app-header`, `.module-nav`, `.history-filters`, `.summary-*`, `.visually-hidden`, `[hidden]`), una regla para `select` e `input[type='search']` de 16px y 44px, y el ajuste del grid de escritorio de `.home` | Sí (clases nuevas) |
-| `src/app/quick-entry.ts` y su test | `draftFromTransaction`, y `keepId` en los `order*` | **Fuera de la lista**; solo lo usa la carga |
+| `src/app/quick-entry.ts` y su test | `draftFromTransaction`, `keepIdsOf` y `keepId` en los `order*` | **Fuera de la lista**; solo lo usa la carga |
 | `src/domain/amount-format.ts` y su test | `formatAmountInput` (la inversa de `parseAmountInput`) | **Fuera de la lista**, agregado chico |
 | `src/domain/index.ts`, `src/app/index.ts` | Exports nuevos | **Fuera de la lista**, solo agregados |
-| `src/ui/icons.tsx` | Íconos nuevos para el menú (`plus`, `list`, `chart-pie`, `search`) | **Fuera de la lista**. R2a puede sumar el ojo acá: los agrego en otro lugar del objeto para no chocar |
+| `src/ui/icons.tsx` | Íconos nuevos para el menú (`plus`, `list`, `chart-pie`), después de `chevron-right` | **Fuera de la lista**. R2a puede sumar el ojo acá: los agrego en otro lugar del objeto para no chocar |
 | `src/ui/CardsScreen.tsx`, `src/ui/BackupScreen.tsx` | `onBack` opcional: sin él no hay "Volver" | **Fuera de la lista**, cambio de una línea en cada uno |
 
 No se tocan: `queries.ts` (se reusa `monthView` tal cual), `vault-store.ts`, `error-messages.ts` (los mensajes que hacen falta ya están), ni nada de R2.
