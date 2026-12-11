@@ -1025,26 +1025,299 @@ button.link-button:not(:disabled):active {
   }
 }
 
-/* Escritorio */
-@media (min-width: 60rem) {
-  .home {
-    max-width: 72rem;
-    display: grid;
-    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
-    column-gap: 2.5rem;
-    align-items: start;
+/* Escritorio: R1 sacó la lista del mes de Cargar, así que .home ya no es de dos columnas. */
+
+/* R1: menú, Historial y Resumen */
+[hidden] {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.app-header {
+  width: 100%;
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 1rem 1rem 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.app-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.app-name {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 500;
+}
+
+.module-nav {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.25rem;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.module-nav .module-tab {
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  min-height: 3.25rem;
+  padding: 0.35rem 0.15rem;
+  border-radius: var(--radius-field);
+  background: transparent;
+  color: var(--text-secondary);
+  box-shadow: none;
+  font-size: 0.72rem;
+  line-height: 1.1;
+}
+
+.module-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.module-nav .module-tab[aria-current='page'] {
+  background: var(--field);
+  color: var(--text);
+  box-shadow: var(--highlight-soft);
+}
+
+.module-tab[aria-current='page'] .icon {
+  color: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .module-nav .module-tab:not(:disabled):hover {
+    transform: none;
+    color: var(--text);
+    box-shadow: none;
+  }
+}
+
+.module-nav .module-tab:not(:disabled):active {
+  box-shadow: none;
+}
+
+input[type='search'],
+select {
+  font: inherit;
+  font-size: max(1rem, 16px);
+  min-height: var(--touch);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background: var(--field);
+  color: var(--text);
+}
+
+input[type='search'] {
+  appearance: none;
+}
+
+select option,
+select optgroup {
+  background: var(--bg-bottom);
+  color: var(--text);
+}
+
+.history-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.filter-selects {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.5rem;
+}
+
+.history-filters > button {
+  justify-self: start;
+}
+
+.history-screen > .status {
+  margin-top: 0.5rem;
+}
+
+.history-screen > .warning {
+  margin: 0 0 1rem;
+}
+
+.filter-note {
+  margin: 0;
+}
+
+.tx-row.editable .tx-actions {
+  grid-column: 2 / -1;
+  grid-row: 3;
+  justify-self: end;
+}
+
+.tx-row.editable .tx-actions.confirming {
+  grid-column: 1 / -1;
+}
+
+.tx-row.editable .tx-actions button {
+  padding-inline: 0.9rem;
+}
+
+.search-results > .hint {
+  margin: 0.25rem 0;
+}
+
+.search-month h2 {
+  margin: 1.25rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.summary-screen .month-nav {
+  margin-bottom: 0.5rem;
+}
+
+.summary-card {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.summary-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.summary-card h3 {
+  margin: 0.75rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.summary-card .hint {
+  margin: 0;
+}
+
+.summary-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+/* Montos de 6 cifras sin cortar a 375px: un poco más chicos y con menos relleno que en el resto. */
+.summary-stats .stat,
+.history-screen .totals .stat {
+  padding: 0.6rem 0.75rem;
+}
+
+.summary-stats .stat-value,
+.history-screen .totals .stat-value {
+  font-size: clamp(1.05rem, 0.85rem + 1vw, 1.5rem);
+}
+
+.stat-value.negative {
+  color: var(--error);
+}
+
+.summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.summary-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.summary-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.summary-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.summary-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.summary-percent {
+  min-width: 2.75rem;
+  text-align: right;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 0.35rem;
+}
+
+.summary-bar-track {
+  fill: var(--hairline);
+}
+
+.summary-bar-fill {
+  fill: var(--accent);
+}
+
+/* R1 en tablet y escritorio: va al final para ganarle a las reglas base de arriba. */
+@media (max-width: 22.5rem) {
+  .app-header {
+    padding: 0.75rem 0.75rem 0;
+  }
+}
+
+@media (min-width: 48rem) {
+  .app-header {
+    max-width: 40rem;
+    padding: 1.5rem 2rem 0;
   }
 
-  .home > * {
-    grid-column: 1 / -1;
-  }
-
-  .home > .entry {
-    grid-column: 1;
-  }
-
-  .home > .month-list {
-    grid-column: 2;
-    margin-top: 0;
+  .history-screen,
+  .summary-screen {
+    max-width: 40rem;
   }
 }

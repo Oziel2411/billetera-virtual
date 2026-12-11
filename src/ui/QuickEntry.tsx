@@ -3,6 +3,8 @@ import type { SyntheticEvent } from 'react';
 import { CategoryIcon, Icon } from './icons';
 import {
   buildTransactionInput,
+  draftFromTransaction,
+  keepIdsOf,
   orderAccounts,
   orderCards,
   orderCategories,
@@ -14,14 +16,28 @@ import {
 } from '../app';
 import type { Draft, VaultSnapshot, VaultStore } from '../app';
 import { formatDayLabel, formatMonthLabel, formatMoney, isLocalDate, statementFor, todayIn } from '../domain';
-import type { CategoryKind, Currency, TransactionSource } from '../domain';
+import type { CategoryKind, Currency, Transaction, TransactionSource } from '../domain';
 import { draftErrorMessage, transactionErrorMessage } from './error-messages';
 import { describeInstallments } from './installments-text';
+
+/** Cargar uno nuevo, o editar uno existente con el mismo formulario. */
+export type EntryMode =
+  | { readonly kind: 'create' }
+  | {
+      readonly kind: 'edit';
+      readonly transaction: Transaction;
+      /** Se llama después de guardar, con el mensaje para mostrar. */
+      readonly onSaved: (message: string) => void;
+    };
 
 interface QuickEntryProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
+  /** Por defecto, cargar. En edición, montalo con `key={transaction.id}`: el borrador sale del primer render. */
+  readonly mode?: EntryMode;
 }
+
+const CREATE: EntryMode = { kind: 'create' };
 
 const INSTALLMENT_CHOICES = [3, 6, 12] as const;
 
@@ -32,29 +48,39 @@ function sameSource(a: TransactionSource | null, b: TransactionSource): boolean 
   return false;
 }
 
-export function QuickEntry({ snapshot, store }: QuickEntryProps) {
-  const [draft, setDraft] = useState<Draft>(() => ({
-    kind: 'expense',
-    amountText: '',
-    categoryId: null,
-    source: suggestSource(snapshot.transactions, snapshot.accounts, snapshot.cards),
-    currency: 'ARS',
-    installmentsText: '1',
-    date: null,
-    note: '',
-  }));
+export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) {
+  const editing = mode.kind === 'edit' ? mode.transaction : null;
+  const [draft, setDraft] = useState<Draft>(() =>
+    editing === null
+      ? {
+          kind: 'expense',
+          amountText: '',
+          categoryId: null,
+          source: suggestSource(snapshot.transactions, snapshot.accounts, snapshot.cards),
+          currency: 'ARS',
+          installmentsText: '1',
+          date: null,
+          note: '',
+        }
+      : draftFromTransaction(editing, snapshot.accounts, snapshot.cards, snapshot.categories),
+  );
   const [showOtherInstallments, setShowOtherInstallments] = useState(false);
-  const [showDate, setShowDate] = useState(false);
+  const [showDate, setShowDate] = useState(editing !== null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const savingRef = useRef(false);
 
-  const accounts = useMemo(() => orderAccounts(snapshot.accounts), [snapshot.accounts]);
-  const cards = useMemo(() => orderCards(snapshot.cards), [snapshot.cards]);
+  // Al editar, lo archivado que ya usa el movimiento sigue en las listas.
+  const keep = keepIdsOf(editing);
+  const accounts = useMemo(
+    () => orderAccounts(snapshot.accounts, keep.accountId),
+    [snapshot.accounts, keep.accountId],
+  );
+  const cards = useMemo(() => orderCards(snapshot.cards, keep.cardId), [snapshot.cards, keep.cardId]);
   const categories = useMemo(
-    () => orderCategories(snapshot.categories, draft.kind),
-    [snapshot.categories, draft.kind],
+    () => orderCategories(snapshot.categories, draft.kind, keep.categoryId),
+    [snapshot.categories, draft.kind, keep.categoryId],
   );
 
   const previewCurrency = currencyOf(draft);
@@ -101,7 +127,12 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
   }
 
   function chooseDate(value: string): void {
-    update({ date: isLocalDate(value) ? value : null });
+    if (isLocalDate(value)) {
+      update({ date: value });
+      return;
+    }
+    // Al editar, borrar la fecha en el selector no la pasa a hoy: se queda la que tenía.
+    if (editing === null) update({ date: null });
   }
 
   async function save(): Promise<void> {
@@ -117,7 +148,8 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
         return;
       }
       try {
-        await store.createTransaction(result.input);
+        if (mode.kind === 'edit') await store.updateTransaction(mode.transaction.id, result.input);
+        else await store.createTransaction(result.input);
       } catch (e) {
         setError(transactionErrorMessage(e));
         return;
@@ -128,9 +160,12 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
       const saved = result.input.source;
       const count = saved.kind === 'card' ? saved.installments : 1;
       const how = count > 1 ? ` en ${String(count)} cuotas` : '';
-      setStatus(
-        `Guardado: ${amount}${how} · ${categoryName}${statementSuffix(saved, result.input.date, count)}`,
-      );
+      const message = `Guardado: ${amount}${how} · ${categoryName}${statementSuffix(saved, result.input.date, count)}`;
+      if (mode.kind === 'edit') {
+        mode.onSaved(message);
+        return;
+      }
+      setStatus(message);
       setDraft((current) => ({
         ...current,
         amountText: '',
@@ -207,7 +242,7 @@ export function QuickEntry({ snapshot, store }: QuickEntryProps) {
           onChange={(event) => { update({ amountText: event.target.value }); }}
         />
         <button type="submit" disabled={busy}>
-          Guardar
+          {editing === null ? 'Guardar' : 'Guardar cambios'}
         </button>
       </div>
       <p className="preview">{preview}</p>

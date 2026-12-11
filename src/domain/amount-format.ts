@@ -117,3 +117,15 @@ export function formatMoney(value: Money): string {
     .join('');
   return value.amountMinor < 0 ? `-${body}` : body;
 }
+
+/**
+ * La inversa de `parseAmountInput`: centavos a un texto que el parser acepta, sin separador de miles.
+ * `123456` da `"1234,56"`, `150000` da `"1500"` y `5` da `"0,05"`. Con un monto inválido devuelve `""`.
+ */
+export function formatAmountInput(amountMinor: number): string {
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < 0) return '';
+  const cents = amountMinor % 100;
+  const whole = (amountMinor - cents) / 100;
+  if (cents === 0) return String(whole);
+  return `${String(whole)},${cents < 10 ? '0' : ''}${String(cents)}`;
+}

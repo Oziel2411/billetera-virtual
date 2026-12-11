@@ -11,7 +11,7 @@ export {
   setStatementDates,
 } from './card';
 export type { Card, CardDaysInput, CardInput, StatementDates } from './card';
-export { AmountParseError, formatMoney, parseAmountInput } from './amount-format';
+export { AmountParseError, formatAmountInput, formatMoney, parseAmountInput } from './amount-format';
 export type { AmountParseReason } from './amount-format';
 export {
   CATEGORY_KINDS,
@@ -72,3 +72,18 @@ export {
   readSafeInt,
   readString,
 } from './validation';
+export {
+  amountSearchText,
+  createSearch,
+  filterTransactions,
+  isFilterActive,
+  matchesSearch,
+  normalizeSearch,
+  paidPeriodsOf,
+  searchAmountPrefix,
+  searchHistory,
+  sourceKeyOf,
+} from './history';
+export type { HistoryFilter, HistorySearch, SearchMonth, SearchResult, SourceKey } from './history';
+export { monthSummary, percentOf, summaryCurrencies } from './summary';
+export type { CategoryShare, CurrencySummary, MonthSummary, SourceShare } from './summary';
