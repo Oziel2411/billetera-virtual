@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { backupReminder, useSession, useVault } from '../app';
 import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
@@ -8,6 +8,7 @@ import { Icon } from './icons';
 import type { IconName } from './icons';
 import { QuickEntry } from './QuickEntry';
 import { SummaryScreen } from './SummaryScreen';
+import { resetViewport } from './viewport';
 
 type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup';
 
@@ -24,6 +25,11 @@ export function HomeScreen() {
   const { lock, persistence, staged } = useSession();
   const { snapshot, store } = useVault();
   const [module, setModule] = useState<Module>('entry');
+
+  // Se monta solo tras desbloquear, crear o restaurar: cierra el teclado y vuelve arriba (iOS).
+  useEffect(() => {
+    resetViewport();
+  }, []);
 
   function go(target: Module): void {
     if (target === module) return;

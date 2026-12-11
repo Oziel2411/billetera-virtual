@@ -865,7 +865,7 @@ button:disabled,
   display: grid;
   align-content: center;
   gap: 1rem;
-  min-height: 100dvh;
+  min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   max-width: 26rem;
 }
 
