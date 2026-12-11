@@ -153,7 +153,7 @@ Cuenta con `passphraseLength` (NFC, *code points*): solo lee de `src/crypto`, no
 
 ## 7. Resultado del spike
 
-> Se completa con lo que reportes desde el iPhone.
+> **OK, confirmado por el usuario el 11/12.** Lo transmitió la sesión líder, con sus palabras: "el face ID y las otras pruebas todo ok". El detalle por contexto no se reportó: las celdas vacías quedan sin dato.
 
 | Contexto | iOS (userAgent) | ¿PRF soportado? | ¿Crear passkey? | ¿Dos lecturas iguales? | Resumen | Errores |
 |---|---|---|---|---|---|---|
@@ -161,4 +161,6 @@ Cuenta con `passphraseLength` (NFC, *code points*): solo lee de `src/crypto`, no
 | Ícono de la pantalla de inicio | | | | | | |
 | Después de recargar | | | | | | |
 
-**Conclusión:** pendiente. Si las lecturas son iguales en los dos contextos y el resumen coincide entre ellos, R2d sigue como está planeada.
+**Conclusión:** PRF funciona en el iPhone del usuario, así que R2d sigue (plan técnico en `docs/PLAN-R2cd.md`).
+
+**Dos datos que R2d no tiene:** si crear la passkey funcionó también **desde el ícono**, y si iOS devolvió una salida PRF **al crearla** ("Ya devolvió una salida al crearla" en el paso 1). R2d no depende del segundo: siempre pide una lectura aparte después de crear.
