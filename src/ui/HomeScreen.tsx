@@ -29,7 +29,7 @@ export function HomeScreen() {
   };
 
   return (
-    <main>
+    <main className="home">
       <header className="home-header">
         <h1>Billetera</h1>
         <div className="header-actions">

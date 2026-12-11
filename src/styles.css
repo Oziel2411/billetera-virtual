@@ -58,6 +58,15 @@
   --radius-field: 12px;
   --radius-pill: 9999px;
   --touch: 44px;
+  --elevation-0: 0 1px 1px rgba(6, 4, 20, 0.3);
+  --elevation-1: 0 1px 2px rgba(6, 4, 20, 0.35), 0 2px 6px rgba(6, 4, 20, 0.3);
+  --elevation-2: 0 2px 4px rgba(6, 4, 20, 0.35), 0 10px 20px -6px rgba(6, 4, 20, 0.6);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --highlight-soft: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --lift: -2px;
+  --press: 1px;
+  --duration-fast: 150ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --font-sans: 'Poppins', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-family: var(--font-sans);
   font-weight: 400;
@@ -90,6 +99,7 @@ body::before {
 }
 
 main {
+  width: 100%;
   max-width: 32rem;
   margin: 0 auto;
   padding: 1rem;
@@ -109,12 +119,19 @@ button {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
+  box-shadow: var(--highlight), var(--elevation-1);
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
 }
 
 button.secondary {
   background: transparent;
   color: var(--text);
   border: 1px solid var(--line);
+  box-shadow: none;
 }
 
 :focus-visible {
@@ -143,7 +160,7 @@ button.secondary {
 }
 
 h1 {
-  font-size: 1.5rem;
+  font-size: clamp(1.35rem, 1.1rem + 1.2vw, 1.75rem);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -225,7 +242,7 @@ input.amount-input {
   width: 0;
   flex: 1;
   min-width: 0;
-  font-size: max(2.25rem, 16px);
+  font-size: clamp(2rem, 1.5rem + 2.5vw, 2.75rem);
   font-weight: 300;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -277,7 +294,7 @@ input.amount-input {
 
 .category-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
   gap: 0.5rem;
 }
 
@@ -287,6 +304,7 @@ input.amount-input {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--hairline);
+  box-shadow: var(--highlight-soft), var(--elevation-1);
 }
 
 .category-grid button {
@@ -314,6 +332,79 @@ input.amount-input {
   background: var(--accent-gradient);
   color: var(--on-accent);
   border-color: transparent;
+  box-shadow: var(--highlight), var(--elevation-1);
+}
+
+/*
+ * Elevación. Cada variante termina con su propia sombra: los selectores de chips, tiles y
+ * secundarios tienen más especificidad que los del primario, y los presionados más que todos.
+ * Los deshabilitados van al final del bloque y no se elevan.
+ */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover {
+    transform: translateY(var(--lift));
+    box-shadow: var(--highlight), var(--elevation-2);
+  }
+
+  button.secondary:not(:disabled):hover {
+    background: var(--surface);
+    box-shadow: var(--elevation-2);
+  }
+
+  .chip:not(:disabled):hover,
+  .kind-toggle button:not(:disabled):hover,
+  .category-grid button:not(:disabled):hover {
+    box-shadow: var(--highlight-soft), var(--elevation-2);
+  }
+
+  .chip[aria-pressed='true']:not(:disabled):hover,
+  .kind-toggle button[aria-pressed='true']:not(:disabled):hover,
+  .category-grid button[aria-pressed='true']:not(:disabled):hover {
+    box-shadow: var(--highlight), var(--elevation-2);
+  }
+}
+
+button:not(:disabled):active {
+  transform: translateY(var(--press));
+  box-shadow: var(--highlight), var(--elevation-0);
+}
+
+button.secondary:not(:disabled):active {
+  box-shadow: none;
+}
+
+.chip:not(:disabled):active,
+.kind-toggle button:not(:disabled):active,
+.category-grid button:not(:disabled):active {
+  box-shadow: var(--highlight-soft), var(--elevation-0);
+}
+
+.chip[aria-pressed='true']:not(:disabled):active,
+.kind-toggle button[aria-pressed='true']:not(:disabled):active,
+.category-grid button[aria-pressed='true']:not(:disabled):active {
+  box-shadow: var(--highlight), var(--elevation-0);
+}
+
+button:disabled,
+.chip:disabled,
+.kind-toggle button:disabled,
+.category-grid button:disabled,
+.chip[aria-pressed='true']:disabled,
+.kind-toggle button[aria-pressed='true']:disabled,
+.category-grid button[aria-pressed='true']:disabled {
+  box-shadow: none;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --lift: 0px;
+    --press: 0px;
+  }
+
+  button {
+    transition: none;
+  }
 }
 
 /* Íconos */
@@ -420,7 +511,7 @@ input.amount-input {
 
 .totals-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: 0.5rem;
 }
 
@@ -440,7 +531,7 @@ input.amount-input {
 }
 
 .stat-value {
-  font-size: 1.6rem;
+  font-size: clamp(1.3rem, 1rem + 2vw, 1.75rem);
   font-weight: 300;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -764,4 +855,72 @@ input.amount-input {
 .payment-list .payment-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+/* Teléfonos chicos */
+@media (max-width: 22.5rem) {
+  main {
+    padding: 0.75rem;
+  }
+
+  .header-actions button {
+    padding-inline: 0.9rem;
+  }
+
+  .stat {
+    padding: 0.6rem 0.75rem;
+  }
+}
+
+/* Tablet */
+@media (min-width: 48rem) {
+  main {
+    padding: 1.5rem 2rem;
+  }
+
+  .home {
+    max-width: 40rem;
+  }
+
+  .cards-screen {
+    max-width: 72rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+    gap: 1rem;
+    align-items: start;
+  }
+
+  .cards-screen > .home-header,
+  .cards-screen > .hint {
+    grid-column: 1 / -1;
+  }
+
+  .cards-screen > .card-panel,
+  .cards-screen > .card-new {
+    margin-top: 0;
+  }
+}
+
+/* Escritorio */
+@media (min-width: 60rem) {
+  .home {
+    max-width: 72rem;
+    display: grid;
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    column-gap: 2.5rem;
+    align-items: start;
+  }
+
+  .home > * {
+    grid-column: 1 / -1;
+  }
+
+  .home > .entry {
+    grid-column: 1;
+  }
+
+  .home > .month-list {
+    grid-column: 2;
+    margin-top: 0;
+  }
 }
