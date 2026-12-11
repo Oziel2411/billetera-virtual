@@ -3,6 +3,7 @@ import { useSession } from '../app';
 import type { PreparedBackup, VaultSnapshot } from '../app';
 import { formatDayLabel } from '../domain';
 import { exportErrorMessage } from './error-messages';
+import { Icon } from './icons';
 import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
 
 /** Cuánto vive la URL `blob:` de la descarga: revocarla enseguida puede cortarla en algunos navegadores. */
@@ -183,7 +184,7 @@ export function BackupScreen({ snapshot, onBack }: BackupScreenProps) {
     <main className="backup-screen">
       <header className="home-header">
         <button type="button" className="secondary" onClick={onBack}>
-          ‹ Volver
+          <Icon name="chevron-left" /> Volver
         </button>
         <h1>Backup</h1>
       </header>

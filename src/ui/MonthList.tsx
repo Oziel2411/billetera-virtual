@@ -4,6 +4,7 @@ import { formatDayLabel, formatMonthLabel, formatMoney, monthOf, monthView, shif
 import type { Card, Charge, Currency, MonthRow, MonthTotals, MonthView, YearMonth } from '../domain';
 import { transactionErrorMessage } from './error-messages';
 import { describeInstallments } from './installments-text';
+import { CategoryIcon, Icon, IconBadge } from './icons';
 
 interface MonthListProps {
   readonly snapshot: VaultSnapshot;
@@ -14,8 +15,19 @@ function money(amountMinor: number, currency: Currency): string {
   return formatMoney({ amountMinor, currency });
 }
 
-function totalsLine(totals: MonthTotals, currency: Currency): string {
-  return `Gastos ${money(totals.expense[currency], currency)} · Ingresos ${money(totals.income[currency], currency)}`;
+function TotalsRow({ totals, currency }: { readonly totals: MonthTotals; readonly currency: Currency }) {
+  return (
+    <div className="totals-row">
+      <div className="stat">
+        <span className="stat-label">Gastos</span>
+        <span className="stat-value">{money(totals.expense[currency], currency)}</span>
+      </div>
+      <div className="stat">
+        <span className="stat-label">Ingresos</span>
+        <span className="stat-value">{money(totals.income[currency], currency)}</span>
+      </div>
+    </div>
+  );
 }
 
 /** 'dic 2026'. */
@@ -40,7 +52,7 @@ function sourceLabel(
   const card = cardById.get(source.cardId);
   if (card === undefined) return 'Tarjeta desconocida';
   const first = row.charges[0]?.period ?? null;
-  return `💳 ${card.name} · ${first === null ? 'sin resumen' : `resumen ${formatMonthLabel(first)}`}`;
+  return `${card.name} · ${first === null ? 'sin resumen' : `resumen ${formatMonthLabel(first)}`}`;
 }
 
 /** Línea de cuotas y mes en el que suma, solo para compras con tarjeta. Nunca lanza. */
@@ -122,20 +134,20 @@ export function MonthList({ snapshot, store }: MonthListProps) {
     }
   }
 
-  function categoryLabel(categoryId: string): string {
+  function categoryName(categoryId: string): string {
     const category = categoryById.get(categoryId);
-    return category === undefined ? '❔ Categoría desconocida' : `${category.icon} ${category.name}`;
+    return category === undefined ? 'Categoría desconocida' : category.name;
   }
 
   return (
     <section className="month-list">
       <div className="month-nav">
-        <button type="button" className="secondary" aria-label="Mes anterior" disabled={prev === null} onClick={() => { goTo(prev); }}>
-          ‹
+        <button type="button" className="secondary month-step" aria-label="Mes anterior" disabled={prev === null} onClick={() => { goTo(prev); }}>
+          <Icon name="chevron-left" />
         </button>
         <h2>{formatMonthLabel(month)}</h2>
-        <button type="button" className="secondary" aria-label="Mes siguiente" disabled={next === null} onClick={() => { goTo(next); }}>
-          ›
+        <button type="button" className="secondary month-step" aria-label="Mes siguiente" disabled={next === null} onClick={() => { goTo(next); }}>
+          <Icon name="chevron-right" />
         </button>
       </div>
 
@@ -144,8 +156,8 @@ export function MonthList({ snapshot, store }: MonthListProps) {
           <p>Total no disponible</p>
         ) : (
           <>
-            <p>{totalsLine(view.totals, 'ARS')}</p>
-            {view.hasUsd && <p>{totalsLine(view.totals, 'USD')}</p>}
+            <TotalsRow totals={view.totals} currency="ARS" />
+            {view.hasUsd && <TotalsRow totals={view.totals} currency="USD" />}
             {view.totals.unclassified > 0 && (
               <p className="hint">
                 {String(view.totals.unclassified)}{" "}
@@ -180,10 +192,16 @@ export function MonthList({ snapshot, store }: MonthListProps) {
                   const line = installmentsLine(row);
                   return (
                     <li className="tx-row" key={tx.id}>
+                      <CategoryIcon icon={category?.icon ?? null} />
                       <div className="tx-main">
-                        <span className="tx-category">{categoryLabel(tx.categoryId)}</span>
+                        <span className="tx-category">{categoryName(tx.categoryId)}</span>
                         {tx.note !== '' && <span className="tx-note">{tx.note}</span>}
-                        <span className="hint">{sourceLabel(row, accountById, cardById)}</span>
+                        <span className="hint">
+                          {tx.source.kind === 'card' && cardById.has(tx.source.cardId) && (
+                            <Icon name="credit-card" className="icon-inline" />
+                          )}
+                          {sourceLabel(row, accountById, cardById)}
+                        </span>
                         {line !== null && <span className="tx-installments">{line}</span>}
                       </div>
                       <span className={isIncome ? 'tx-amount income' : 'tx-amount'}>
@@ -227,12 +245,13 @@ export function MonthList({ snapshot, store }: MonthListProps) {
                   const cardName = cardById.get(cardId)?.name ?? 'Tarjeta desconocida';
                   return (
                     <li className="tx-row" key={`${tx.id}:${String(charge.number)}`}>
+                      <IconBadge name="credit-card" />
                       <div className="tx-main">
                         <span className="tx-category">
-                          💳 {cardName} · {chargeLabel(charge)}
+                          {cardName} · {chargeLabel(charge)}
                         </span>
                         <span className="hint">
-                          {categoryLabel(tx.categoryId)} · compra del {formatDayLabel(tx.date)}
+                          {categoryName(tx.categoryId)} · compra del {formatDayLabel(tx.date)}
                         </span>
                       </div>
                       <span className="tx-amount">{money(charge.amountMinor, tx.currency)}</span>

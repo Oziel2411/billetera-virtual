@@ -1,4 +1,4 @@
-// Genera los iconos (billetera celeste con tarjeta) como PNG RGB con node:zlib, sin dependencias.
+// Genera los iconos (billetera coral sobre degradado navy, con tarjeta) como PNG RGB con node:zlib, sin dependencias.
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -28,10 +28,20 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-const BG = [0x0f, 0x17, 0x2a];
-const CARD = [0xe2, 0xe8, 0xf0];
-const WALLET = [0x38, 0xbd, 0xf8];
 const SUBSAMPLES = 4;
+
+const mix = (a, b, t) => a.map((v, i) => v + ((b[i] ?? 0) - v) * t);
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+// El color de una capa es un array RGB o una funcion (px, py) => [r, g, b] evaluada en el centro del pixel.
+const BG_TOP = [0x1b, 0x29, 0x56];
+const BG_BOTTOM = [0x14, 0x0f, 0x2d];
+const CORAL = [0xff, 0x75, 0x6b];
+const PEACH = [0xff, 0xb0, 0x7b];
+const CARD = [0xff, 0xff, 0xff];
+const BG = (_px, py) => mix(BG_TOP, BG_BOTTOM, clamp01(py));
+const WALLET = (px, py) =>
+  mix(CORAL, PEACH, clamp01((px - 0.21 + (py - 0.32)) / (0.79 - 0.21 + (0.74 - 0.32))));
 
 // Capas en orden de dibujo; coordenadas relativas al lado S.
 // radii = [sup-izq, sup-der, inf-der, inf-izq].
@@ -87,14 +97,20 @@ function blend(dst, src, alpha) {
   return dst.map((d, i) => d * (1 - alpha) + (src[i] ?? 0) * alpha);
 }
 
+function resolveColor(color, px, py) {
+  return typeof color === 'function' ? color(px, py) : color;
+}
+
 function pixelColor(x, y, size) {
-  let color = BG;
+  const px = (x + 0.5) / size;
+  const py = (y + 0.5) / size;
+  let color = resolveColor(BG, px, py);
   for (const layer of LAYERS) {
     const alpha =
       layer.shape === 'circle'
         ? circleCoverage(layer, x, y, size)
         : roundedRectCoverage(layer, x, y, size);
-    if (alpha > 0) color = blend(color, layer.color, alpha);
+    if (alpha > 0) color = blend(color, resolveColor(layer.color, px, py), alpha);
   }
   return color;
 }
