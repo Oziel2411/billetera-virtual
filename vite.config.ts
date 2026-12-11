@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -28,7 +29,17 @@ function cspPlugin(): Plugin {
 
 export default defineConfig({
   base: BASE,
-  build: { assetsInlineLimit: 0 },
+  build: {
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      // R2b: test-prf.html es la prueba de Face ID, una página aparte que no toca la bóveda
+      // (docs/PLAN-R2.md). Se borra con R2d o cuando se descarte.
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'test-prf': fileURLToPath(new URL('./test-prf.html', import.meta.url)),
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({

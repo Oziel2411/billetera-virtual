@@ -1,23 +1,32 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useSession } from '../app';
 import { MIN_PASSPHRASE_CODEPOINTS, normalizePassphrase, passphraseLength } from '../crypto';
 import { setupErrorMessage } from './error-messages';
 import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
 import { PassphraseInput } from './PassphraseInput';
+import { lengthStatusFromCount } from './passphrase-hint';
+
+const APP_ICON = `${import.meta.env.BASE_URL}icons/icon-192.png`;
 
 export function SetupScreen() {
   const { setup } = useSession();
   const phraseRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
+  const hintId = useId();
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Solo el largo: la frase no pasa por el estado de React.
+  const [length, setLength] = useState(0);
   const flow = useBackupFlow();
+  const status = lengthStatusFromCount(length, MIN_PASSPHRASE_CODEPOINTS);
 
   const clearInputs = () => {
     if (phraseRef.current) phraseRef.current.value = '';
     if (confirmRef.current) confirmRef.current.value = '';
+    // Asignar value no dispara `input`: el contador se reinicia a mano.
+    setLength(0);
   };
 
   const onSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
@@ -62,42 +71,62 @@ export function SetupScreen() {
   }
 
   return (
-    <main>
-      <h1>Creá tu bóveda</h1>
-      <p className="warning">Si olvidás esta frase, perdés tus datos. No hay recuperación.</p>
-      <form
-        onSubmit={(event) => {
-          void onSubmit(event);
-        }}
-      >
-        <PassphraseInput label="Frase" name="passphrase" inputRef={phraseRef} disabled={busy} autoFocus />
-        <PassphraseInput label="Repetí la frase" name="confirmation" inputRef={confirmRef} disabled={busy} />
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={understood}
-            disabled={busy}
-            onChange={(event) => {
-              setUnderstood(event.target.checked);
-            }}
-          />
-          <span>Entiendo</span>
-        </label>
-        {error !== null && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="submit" disabled={busy}>
-          {busy ? 'Generando clave…' : 'Crear bóveda'}
-        </button>
-      </form>
-      <section className="backup-section">
+    <main className="access">
+      <section className="access-panel" aria-labelledby="setup-title">
+        <header className="access-header">
+          <img className="access-logo" src={APP_ICON} alt="" width="64" height="64" />
+          <h1 id="setup-title">Creá tu bóveda</h1>
+        </header>
+        <p className="warning">Si olvidás esta frase, perdés tus datos. No hay recuperación.</p>
+        <form
+          onSubmit={(event) => {
+            void onSubmit(event);
+          }}
+        >
+          <div className="field-with-hint">
+            <PassphraseInput
+              label="Frase"
+              name="passphrase"
+              inputRef={phraseRef}
+              disabled={busy}
+              autoFocus
+              describedBy={hintId}
+              onInput={(event) => {
+                setLength(passphraseLength(event.currentTarget.value));
+              }}
+            />
+            <p id={hintId} className={status.ok ? 'length-hint ok' : 'length-hint'} aria-live="polite">
+              {status.text}
+            </p>
+          </div>
+          <PassphraseInput label="Repetí la frase" name="confirmation" inputRef={confirmRef} disabled={busy} />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={understood}
+              disabled={busy}
+              onChange={(event) => {
+                setUnderstood(event.target.checked);
+              }}
+            />
+            <span>Entiendo</span>
+          </label>
+          {error !== null && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="access-submit" disabled={busy}>
+            {busy ? 'Generando clave…' : 'Crear bóveda'}
+          </button>
+        </form>
+      </section>
+      <nav className="access-links" aria-label="Otras opciones">
         <p className="hint">¿Ya tenés un backup? Restauralo en lugar de crear una bóveda nueva.</p>
-        <button type="button" className="secondary" disabled={busy} onClick={flow.open}>
+        <button type="button" className="link-button" disabled={busy} onClick={flow.open}>
           Restaurar un backup
         </button>
-      </section>
+      </nav>
     </main>
   );
 }

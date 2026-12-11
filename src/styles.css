@@ -179,7 +179,10 @@ form {
   gap: 0.35rem;
 }
 
-.field input[type='password'] {
+/* El estilo cuelga de la clase y no de type='password': el ojo cambia el tipo a text. */
+.passphrase-input {
+  flex: 1;
+  min-width: 0;
   font: inherit;
   font-size: max(1rem, 16px);
   min-height: var(--touch);
@@ -855,6 +858,127 @@ button:disabled,
 .payment-list .payment-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+/* R2a: panel de acceso y ojo de la frase */
+.access {
+  display: grid;
+  align-content: center;
+  gap: 1rem;
+  min-height: 100dvh;
+  max-width: 26rem;
+}
+
+.access-panel {
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem 1.25rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--highlight-soft), var(--elevation-2);
+}
+
+.access-panel .warning {
+  margin: 0;
+}
+
+.access-header {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+.access-header h1 {
+  margin: 0;
+  text-align: center;
+}
+
+.access-logo {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 22%;
+  box-shadow: var(--elevation-1);
+}
+
+.access-submit {
+  width: 100%;
+}
+
+.passphrase-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+button.eye-button {
+  flex: none;
+  min-width: var(--touch);
+  padding: 0 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background: var(--field);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+button.eye-button[aria-pressed='true'] {
+  color: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+.field-with-hint {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.length-hint {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.length-hint.ok {
+  color: var(--income);
+}
+
+.access-links {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  text-align: center;
+}
+
+.access-links .hint {
+  margin: 0;
+}
+
+button.link-button {
+  padding: 0 0.75rem;
+  background: transparent;
+  box-shadow: none;
+  color: var(--accent-2);
+  font-size: 0.95rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+/* El ojo y los enlaces no se elevan como los botones principales. */
+button.eye-button:not(:disabled):hover,
+button.eye-button:not(:disabled):active,
+button.link-button:not(:disabled):hover,
+button.link-button:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+}
+
+.access-test-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch);
+  padding: 0 0.75rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
 }
 
 /* Teléfonos chicos */
