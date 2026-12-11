@@ -3,6 +3,7 @@ import {
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
   MAX_INSTALLMENTS,
+  formatAmountInput,
   installmentAmounts,
   parseAmountInput,
   todayIn,
@@ -97,25 +98,32 @@ function orderByDefaults<T extends { readonly id: string; readonly name: string 
   });
 }
 
-/** Sin archivadas: primero las por defecto, en su orden; después las demás por nombre. */
-export function orderAccounts(accounts: readonly Account[]): Account[] {
+/**
+ * Sin archivadas (salvo `keepId`, la que ya usa un movimiento que se edita): primero las por defecto,
+ * en su orden; después las demás por nombre.
+ */
+export function orderAccounts(accounts: readonly Account[], keepId: string | null = null): Account[] {
   return orderByDefaults(
-    accounts.filter((account) => !account.archived),
+    accounts.filter((account) => !account.archived || account.id === keepId),
     DEFAULT_ACCOUNTS,
   );
 }
 
-/** Sin archivadas y solo del `kind` pedido: primero las por defecto, en su orden; después las demás por nombre. */
-export function orderCategories(categories: readonly Category[], kind: CategoryKind): Category[] {
+/** Sin archivadas (salvo `keepId`) y solo del `kind` pedido: primero las por defecto, en su orden; después las demás por nombre. */
+export function orderCategories(
+  categories: readonly Category[],
+  kind: CategoryKind,
+  keepId: string | null = null,
+): Category[] {
   return orderByDefaults(
-    categories.filter((category) => !category.archived && category.kind === kind),
+    categories.filter((category) => (!category.archived || category.id === keepId) && category.kind === kind),
     DEFAULT_CATEGORIES,
   );
 }
 
-/** Sin archivadas, por nombre. */
-export function orderCards(cards: readonly Card[]): Card[] {
-  return cards.filter((card) => !card.archived).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+/** Sin archivadas (salvo `keepId`), por nombre. */
+export function orderCards(cards: readonly Card[], keepId: string | null = null): Card[] {
+  return cards.filter((card) => !card.archived || card.id === keepId).sort((a, b) => a.name.localeCompare(b.name, 'es'));
 }
 
 function sourceKey(source: TransactionSource): string {
@@ -225,4 +233,50 @@ function resolveSource(
   const card = cards.find((candidate) => candidate.id === source.cardId);
   if (card === undefined) return null;
   return { source: { kind: 'card', cardId: card.id, installments }, currency: draft.currency };
+}
+
+/**
+ * El borrador para editar un movimiento: el mismo formulario de la carga, con sus datos.
+ * Una categoría inexistente arranca sin categoría (como gasto); un medio inexistente, sin medio. Nunca lanza.
+ */
+export function draftFromTransaction(
+  tx: Transaction,
+  accounts: readonly Account[],
+  cards: readonly Card[],
+  categories: readonly Category[],
+): Draft {
+  const category = categories.find((candidate) => candidate.id === tx.categoryId);
+  const source = tx.source;
+  let draftSource: TransactionSource | null = null;
+  if (source.kind === 'account') {
+    if (accounts.some((account) => account.id === source.accountId)) {
+      draftSource = { kind: 'account', accountId: source.accountId };
+    }
+  } else if (cards.some((card) => card.id === source.cardId)) {
+    draftSource = { kind: 'card', cardId: source.cardId, installments: source.installments };
+  }
+  return {
+    kind: category?.kind ?? 'expense',
+    amountText: formatAmountInput(tx.amountMinor),
+    categoryId: category === undefined ? null : category.id,
+    source: draftSource,
+    currency: tx.currency,
+    installmentsText: source.kind === 'card' ? String(source.installments) : '1',
+    date: tx.date,
+    note: tx.note,
+  };
+}
+
+/** Los ids a conservar en las listas al editar: lo que ya usa el movimiento, aunque esté archivado. */
+export function keepIdsOf(tx: Transaction | null): {
+  readonly categoryId: string | null;
+  readonly accountId: string | null;
+  readonly cardId: string | null;
+} {
+  if (tx === null) return { categoryId: null, accountId: null, cardId: null };
+  return {
+    categoryId: tx.categoryId,
+    accountId: tx.source.kind === 'account' ? tx.source.accountId : null,
+    cardId: tx.source.kind === 'card' ? tx.source.cardId : null,
+  };
 }

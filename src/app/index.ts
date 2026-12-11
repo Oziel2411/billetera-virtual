@@ -15,6 +15,8 @@ export { backupReminder } from './backup';
 export type { BackupCounts, BackupSummary, DeviceState, PreparedBackup, StagedSummary } from './backup';
 export {
   buildTransactionInput,
+  draftFromTransaction,
+  keepIdsOf,
   orderAccounts,
   orderCards,
   orderCategories,

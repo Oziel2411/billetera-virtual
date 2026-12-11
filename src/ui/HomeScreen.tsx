@@ -3,75 +3,99 @@ import { backupReminder, useSession, useVault } from '../app';
 import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
 import { CardsScreen } from './CardsScreen';
+import { HistoryScreen } from './HistoryScreen';
 import { Icon } from './icons';
-import { MonthList } from './MonthList';
+import type { IconName } from './icons';
 import { QuickEntry } from './QuickEntry';
+import { SummaryScreen } from './SummaryScreen';
 
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup';
+
+const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
+  { id: 'entry', label: 'Cargar', icon: 'plus' },
+  { id: 'history', label: 'Historial', icon: 'list' },
+  { id: 'summary', label: 'Resumen', icon: 'chart-pie' },
+  { id: 'cards', label: 'Tarjetas', icon: 'credit-card' },
+  { id: 'backup', label: 'Backup', icon: 'archive' },
+];
+
+/** El armazón de la app desbloqueada: encabezado con el menú arriba y el módulo activo. */
 export function HomeScreen() {
-  const { lock, persistence } = useSession();
+  const { lock, persistence, staged } = useSession();
   const { snapshot, store } = useVault();
-  const [view, setView] = useState<'home' | 'cards' | 'backup'>('home');
+  const [module, setModule] = useState<Module>('entry');
 
-  const goHome = () => {
-    setView('home');
-  };
-
-  if (view === 'cards') {
-    return <CardsScreen snapshot={snapshot} store={store} onBack={goHome} />;
-  }
-  if (view === 'backup') {
-    return <BackupScreen snapshot={snapshot} onBack={goHome} />;
+  function go(target: Module): void {
+    if (target === module) return;
+    setModule(target);
+    window.scrollTo(0, 0);
   }
 
   const reminder = backupReminder(snapshot.lastBackupOn, todayIn(new Date()));
-  const openBackup = () => {
-    setView('backup');
-  };
 
   return (
-    <main className="home">
-      <header className="home-header">
-        <h1>Billetera</h1>
-        <div className="header-actions">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setView('cards');
-            }}
-          >
-            <Icon name="credit-card" />
-            Tarjetas
-          </button>
-          <button type="button" className="secondary" onClick={openBackup}>
-            <Icon name="archive" />
-            Backup
-          </button>
+    <>
+      <header className="app-header">
+        <div className="app-bar">
+          <p className="app-name">Billetera</p>
           <button type="button" className="secondary" onClick={lock}>
             <Icon name="lock" />
             Bloquear
           </button>
         </div>
+        {/* Con un backup abierto para restaurar no hay menú: se sale con Cancelar, que lo descarta. */}
+        {!staged && (
+          <nav className="module-nav" aria-label="Módulos">
+            {MODULES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="module-tab"
+                aria-current={module === item.id ? 'page' : undefined}
+                onClick={() => {
+                  go(item.id);
+                }}
+              >
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
-      {persistence === 'denied' && (
-        <p className="warning" role="alert">
-          El navegador puede borrar los datos. Hacé backups.
-        </p>
-      )}
-      {reminder !== 'ok' && (
-        <div className="warning backup-reminder" role="status">
-          <p>
-            {snapshot.lastBackupOn === null
-              ?'Todavía no hiciste ningún backup. Si el iPhone borra los datos, no hay forma de recuperarlos.'
-              : `Tu último backup es del ${formatDayLabel(snapshot.lastBackupOn)}. Hacé uno nuevo.`}
+
+      {/* Cargar queda montado y oculto: lo que estabas cargando no se pierde al cambiar de módulo. */}
+      <main className="home" hidden={module !== 'entry'}>
+        <h1 className="visually-hidden">Cargar un movimiento</h1>
+        {persistence === 'denied' && (
+          <p className="warning" role="alert">
+            El navegador puede borrar los datos. Hacé backups.
           </p>
-          <button type="button" onClick={openBackup}>
-            Hacer backup
-          </button>
-        </div>
-      )}
-      <QuickEntry snapshot={snapshot} store={store} />
-      <MonthList snapshot={snapshot} store={store} />
-    </main>
+        )}
+        {reminder !== 'ok' && (
+          <div className="warning backup-reminder" role="status">
+            <p>
+              {snapshot.lastBackupOn === null
+                ? 'Todavía no hiciste ningún backup. Si el iPhone borra los datos, no hay forma de recuperarlos.'
+                : `Tu último backup es del ${formatDayLabel(snapshot.lastBackupOn)}. Hacé uno nuevo.`}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                go('backup');
+              }}
+            >
+              Hacer backup
+            </button>
+          </div>
+        )}
+        <QuickEntry snapshot={snapshot} store={store} />
+      </main>
+
+      {module === 'history' && <HistoryScreen snapshot={snapshot} store={store} />}
+      {module === 'summary' && <SummaryScreen snapshot={snapshot} />}
+      {module === 'cards' && <CardsScreen snapshot={snapshot} store={store} />}
+      {module === 'backup' && <BackupScreen snapshot={snapshot} />}
+    </>
   );
 }

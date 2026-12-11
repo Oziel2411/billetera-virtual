@@ -3,6 +3,8 @@ import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES, parseLocalDate } from '../domain'
 import type { Account, AmountParseReason, Card, Category, Transaction, TransactionSource } from '../domain';
 import {
   buildTransactionInput,
+  draftFromTransaction,
+  keepIdsOf,
   orderAccounts,
   orderCards,
   orderCategories,
@@ -318,5 +320,102 @@ describe('parseInstallments y previewInstallments', () => {
     expect(previewInstallments('900,00', '0')).toBeNull();
     expect(previewInstallments('900,00', 'x')).toBeNull();
     expect(previewInstallments('', '')).toBeNull();
+  });
+});
+
+describe('draftFromTransaction', () => {
+  const SUELDO = DEFAULT_CATEGORIES.find((category) => category.kind === 'income') as Category;
+  const NOW = new Date('2026-12-11T15:00:00Z');
+  const ACCOUNTS = [...DEFAULT_ACCOUNTS];
+  const CATEGORIES = [...DEFAULT_CATEGORIES];
+
+  function roundTrip(item: Transaction): void {
+    const draft = draftFromTransaction(item, ACCOUNTS, [VISA], CATEGORIES);
+    const result = buildTransactionInput(draft, ACCOUNTS, [VISA], NOW);
+    expect(result).toEqual({
+      ok: true,
+      input: {
+        date: item.date,
+        amountMinor: item.amountMinor,
+        currency: item.currency,
+        categoryId: item.categoryId,
+        source: item.source,
+        note: item.note,
+      },
+    });
+  }
+
+  it('un gasto con cuenta', () => {
+    const item: Transaction = { ...tx(1, EFECTIVO.id, '2026-11-20'), amountMinor: 123456, note: 'pan' };
+    expect(draftFromTransaction(item, ACCOUNTS, [VISA], CATEGORIES)).toEqual({
+      kind: 'expense',
+      amountText: '1234,56',
+      categoryId: SUPER.id,
+      source: acc(EFECTIVO.id),
+      currency: 'ARS',
+      installmentsText: '1',
+      date: '2026-11-20',
+      note: 'pan',
+    });
+    roundTrip(item);
+  });
+
+  it('un gasto con tarjeta en 6 cuotas en dólares', () => {
+    const item: Transaction = {
+      ...ctx(2, VISA.id, '2026-12-05'),
+      amountMinor: 60000,
+      currency: 'USD',
+      source: { kind: 'card', cardId: VISA.id, installments: 6 },
+    };
+    const draft = draftFromTransaction(item, ACCOUNTS, [VISA], CATEGORIES);
+    expect(draft.installmentsText).toBe('6');
+    expect(draft.currency).toBe('USD');
+    expect(draft.amountText).toBe('600');
+    roundTrip(item);
+  });
+
+  it('un ingreso', () => {
+    const item: Transaction = { ...tx(3, BANCO.id), categoryId: SUELDO.id, amountMinor: 5 };
+    const draft = draftFromTransaction(item, ACCOUNTS, [VISA], CATEGORIES);
+    expect(draft.kind).toBe('income');
+    expect(draft.amountText).toBe('0,05');
+    roundTrip(item);
+  });
+
+  it('una categoría inexistente arranca como gasto y sin categoría', () => {
+    const draft = draftFromTransaction({ ...tx(4, MP.id), categoryId: 'no-existe' }, ACCOUNTS, [VISA], CATEGORIES);
+    expect(draft.kind).toBe('expense');
+    expect(draft.categoryId).toBeNull();
+  });
+
+  it('un medio inexistente arranca sin medio', () => {
+    expect(draftFromTransaction(tx(5, 'no-existe'), ACCOUNTS, [VISA], CATEGORIES).source).toBeNull();
+    expect(draftFromTransaction(ctx(6, 'k-no-existe'), ACCOUNTS, [VISA], CATEGORIES).source).toBeNull();
+  });
+});
+
+describe('keepId en las listas', () => {
+  it('conserva lo archivado que ya usa el movimiento, y nada más', () => {
+    const archivedAccount: Account = { ...MP, archived: true };
+    const accounts = [EFECTIVO, archivedAccount, BANCO];
+    expect(orderAccounts(accounts).map((a) => a.id)).not.toContain(MP.id);
+    expect(orderAccounts(accounts, MP.id).map((a) => a.id)).toContain(MP.id);
+    expect(orderAccounts(accounts, EFECTIVO.id).map((a) => a.id)).not.toContain(MP.id);
+
+    const archivedCard: Card = { ...AMEX, archived: true };
+    expect(orderCards([VISA, archivedCard]).map((c) => c.id)).toEqual([VISA.id]);
+    expect(orderCards([VISA, archivedCard], AMEX.id).map((c) => c.id)).toEqual([AMEX.id, VISA.id]);
+
+    const archivedCategory: Category = { ...SUPER, archived: true };
+    const categories = [archivedCategory, ...DEFAULT_CATEGORIES.slice(1)];
+    expect(orderCategories(categories, 'expense').map((c) => c.id)).not.toContain(SUPER.id);
+    expect(orderCategories(categories, 'expense', SUPER.id).map((c) => c.id)).toContain(SUPER.id);
+    expect(orderCategories(categories, 'income', SUPER.id).map((c) => c.id)).not.toContain(SUPER.id);
+  });
+
+  it('keepIdsOf toma la categoría y el medio del movimiento', () => {
+    expect(keepIdsOf(null)).toEqual({ categoryId: null, accountId: null, cardId: null });
+    expect(keepIdsOf(tx(1, MP.id))).toEqual({ categoryId: SUPER.id, accountId: MP.id, cardId: null });
+    expect(keepIdsOf(ctx(2, VISA.id))).toEqual({ categoryId: SUPER.id, accountId: null, cardId: VISA.id });
   });
 });

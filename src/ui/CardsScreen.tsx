@@ -75,7 +75,8 @@ function ErrorLine({ guard, target }: { readonly guard: Guard; readonly target: 
 interface CardsScreenProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
-  readonly onBack: () => void;
+  /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
+  readonly onBack?: () => void;
 }
 
 /** Un día de 1 o 2 dígitos; cualquier otra cosa da NaN y el dominio responde `invalid-day`. */
@@ -853,15 +854,17 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
   return (
     <main className="cards-screen">
       <header className="home-header">
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => {
-            onBack();
-          }}
-        >
-          <Icon name="chevron-left" /> Volver
-        </button>
+        {onBack !== undefined && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              onBack();
+            }}
+          >
+            <Icon name="chevron-left" /> Volver
+          </button>
+        )}
         <h1>Tarjetas</h1>
       </header>
       {cards.length === 0 && <p className="hint">Todavía no cargaste ninguna tarjeta.</p>}

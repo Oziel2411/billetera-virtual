@@ -154,7 +154,8 @@ function ExportPanel() {
 
 interface BackupScreenProps {
   readonly snapshot: VaultSnapshot;
-  readonly onBack: () => void;
+  /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
+  readonly onBack?: () => void;
 }
 
 export function BackupScreen({ snapshot, onBack }: BackupScreenProps) {
@@ -183,9 +184,11 @@ export function BackupScreen({ snapshot, onBack }: BackupScreenProps) {
   return (
     <main className="backup-screen">
       <header className="home-header">
-        <button type="button" className="secondary" onClick={onBack}>
-          <Icon name="chevron-left" /> Volver
-        </button>
+        {onBack !== undefined && (
+          <button type="button" className="secondary" onClick={onBack}>
+            <Icon name="chevron-left" /> Volver
+          </button>
+        )}
         <h1>Backup</h1>
       </header>
       <section className="backup-section">

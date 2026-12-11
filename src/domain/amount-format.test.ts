@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AmountParseError, MAX_AMOUNT_MINOR, formatMoney, money, parseAmountInput } from './index';
+import { AmountParseError, MAX_AMOUNT_MINOR, formatAmountInput, formatMoney, money, parseAmountInput } from './index';
 
 const nbsp = (text: string): string => text.replaceAll(' ', ' ');
 
@@ -78,5 +78,29 @@ describe('formatMoney', () => {
 
   it('el entero seguro máximo se formatea sin error de float', () => {
     expect(nbsp(formatMoney(money(9_007_199_254_740_991, 'ARS')))).toBe('$ 90.071.992.547.409,91');
+  });
+});
+
+describe('formatAmountInput', () => {
+  it.each([
+    [5, '0,05'],
+    [50, '0,50'],
+    [100, '1'],
+    [123456, '1234,56'],
+    [150000, '1500'],
+    [MAX_AMOUNT_MINOR, '99999999999,99'],
+  ])('%i -> %s', (minor, expected) => {
+    expect(formatAmountInput(minor)).toBe(expected);
+  });
+
+  it('ida y vuelta con parseAmountInput', () => {
+    for (const minor of [1, 9, 10, 99, 100, 101, 123456, 150000, 9_999_999, MAX_AMOUNT_MINOR]) {
+      expect(parseAmountInput(formatAmountInput(minor))).toBe(minor);
+    }
+  });
+
+  it('un monto inválido da texto vacío', () => {
+    expect(formatAmountInput(-1)).toBe('');
+    expect(formatAmountInput(1.5)).toBe('');
   });
 });
