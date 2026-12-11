@@ -64,7 +64,7 @@ Cuenta con `passphraseLength` (NFC, *code points*): solo lee de `src/crypto`, no
 ### La pantalla
 1. **Diagnóstico**, que se llena al abrir:
    - si se abrió desde el ícono o desde Safari (`navigator.standalone` y `display-mode: standalone`);
-   - la versión de iOS según el userAgent. Se muestran el `OS 18_2` y el `Version/18.2`, porque desde iOS 26 Safari congela el primero; y el userAgent completo, en chico;
+   - la versión de iOS según el userAgent. Se muestran el `OS 18_2` y el `Version/18.2`, porque en iOS recientes el primero puede quedar congelado en 18.6; y el userAgent completo, en chico;
    - si hay WebAuthn, si hay autenticador de plataforma (`isUserVerifyingPlatformAuthenticatorAvailable`), y si el navegador dice soportar PRF (`getClientCapabilities`, si existe).
 2. **Botón "1. Crear passkey de prueba"**:
    - passkey de plataforma, con `residentKey: 'required'` y `userVerification: 'required'`;
@@ -134,7 +134,7 @@ Cuenta con `passphraseLength` (NFC, *code points*): solo lee de `src/crypto`, no
      - que, en un navegador sin PRF, muestre el diagnóstico y los errores bien.
    - **Lo que no puedo verificar:** el Face ID de verdad. Eso lo probás vos en el iPhone.
 3. **Vos, en el iPhone** (los pasos exactos van en el aviso a la sesión líder):
-   1. Abrí la app desde el ícono y aceptá la actualización. Hasta que no la aceptes, el service worker viejo te muestra la app en lugar de la prueba.
+   1. Abrí la app desde el ícono y aceptá la actualización. Hasta que no la aceptes, el service worker viejo te muestra la app en lugar de la prueba. Safari tiene su propio service worker: si al abrir la URL ves "Instalá la app", aceptá el aviso de actualización si aparece; si no aparece, cerrá la pestaña y volvé a abrir la URL.
    2. **En Safari:** abrí la URL de la prueba, creá la passkey, hacé las dos lecturas y anotá el resumen.
    3. **Desde el ícono:** tocá "Probar Face ID (prueba)", hacé las dos lecturas con la passkey que ya creaste, y comparalo con el resumen de Safari. Después probá crear otra passkey desde el ícono.
    4. Recargá y repetí una lectura: el resumen tiene que ser el mismo.

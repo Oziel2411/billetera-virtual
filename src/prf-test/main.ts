@@ -77,7 +77,7 @@ diagSection.append(
   el(
     'p',
     'note',
-    'Desde iOS 26 el userAgent dice "OS 18_6" aunque tengas otra versión. Anotá también la de Ajustes › General › Información.',
+    'En iOS recientes el userAgent puede decir "OS 18_6" aunque tengas otra versión. Anotá también la de Ajustes › General › Información.',
   ),
 );
 
@@ -153,13 +153,13 @@ root.append(back);
 let busy = false;
 let credentialId: Uint8Array<ArrayBuffer> | null = null;
 const readings: [Uint8Array | null, Uint8Array | null] = [null, null];
-let saltPromise: Promise<Uint8Array<ArrayBuffer>> | null = null;
+// La sal se calcula al cargar: entre el toque y el pedido de WebAuthn no puede haber ningún
+// `await`, porque iOS podría dejar de considerarlo un gesto tuyo y responder NotAllowedError.
+let saltBytes: Uint8Array<ArrayBuffer> | null = null;
 
-function salt(): Promise<Uint8Array<ArrayBuffer>> {
-  saltPromise ??= crypto.subtle
-    .digest('SHA-256', new TextEncoder().encode(SALT_LABEL))
-    .then((d) => new Uint8Array(d));
-  return saltPromise;
+function salt(): Uint8Array<ArrayBuffer> {
+  if (saltBytes === null) throw new Error('La sal todavía no está lista.');
+  return saltBytes;
 }
 
 function random(n: number): Uint8Array<ArrayBuffer> {
@@ -229,7 +229,7 @@ async function createPasskey(): Promise<void> {
       },
       attestation: 'none',
       timeout: TIMEOUT_MS,
-      extensions: { prf: { eval: { first: await salt() } } },
+      extensions: { prf: { eval: { first: salt() } } },
     },
   });
   if (!(cred instanceof PublicKeyCredential)) throw new Error('No se creó una passkey.');
@@ -259,7 +259,7 @@ async function read(index: 0 | 1, target: HTMLParagraphElement): Promise<void> {
       allowCredentials: credentialId === null ? [] : [{ type: 'public-key', id: credentialId }],
       userVerification: 'required',
       timeout: TIMEOUT_MS,
-      extensions: { prf: { eval: { first: await salt() } } },
+      extensions: { prf: { eval: { first: salt() } } },
     },
   });
   if (!(assertion instanceof PublicKeyCredential)) throw new Error('No se obtuvo la passkey.');
@@ -290,4 +290,17 @@ read2Step.button.addEventListener('click', () => {
   void guarded(read2Step.status, () => read(1, read2Step.status));
 });
 
+async function prepareSalt(): Promise<void> {
+  setBusy(true);
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(SALT_LABEL));
+    saltBytes = new Uint8Array(digest);
+    setBusy(false);
+  } catch (e) {
+    // Sin la sal no hay prueba: los botones quedan deshabilitados.
+    showError(createStep.status, e);
+  }
+}
+
+void prepareSalt();
 void fillCapabilities();
