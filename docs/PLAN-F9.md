@@ -1,9 +1,13 @@
 # Plan de implementación — F9 (Importar movimientos de Mercado Pago)
 
-> Producto: `docs/PLAN.md:99` (F9) y `docs/PLAN.md` §3 (Mercado Pago: archivo, nunca la API). Base técnica: `docs/PLAN-F2.md` (movimientos y falla cerrada), `docs/PLAN-F4b.md` (`dataVersion` 3) y `docs/PLAN-F8.md` (backup, colecciones por versión).
+> Producto: `docs/PLAN.md:99` (F9) y `docs/PLAN.md` §3 (Mercado Pago: archivo, nunca la API). Es la tanda R3 de `docs/PLAN-R.md`. Base técnica: `docs/PLAN-F2.md` (movimientos y falla cerrada), `docs/PLAN-F4b.md` (`dataVersion` 3), `docs/PLAN-F8.md` (backup, colecciones por versión), `docs/PLAN-R1.md` (menú por módulos) y `docs/PLAN-R2cd.md` (cifrado v2 con DEK y backup formato 2).
 > Alcance: leer el reporte CSV de dinero en cuenta de Mercado Pago en el iPhone; mostrar lo que todavía no está cargado; resolver cada fila con una categoría, con "ya lo cargué" o con "ignorar"; guardar en lotes atómicos; recordar lo procesado para no repetirlo; `dataVersion` 5 (la 4 es de F4c, `docs/PLAN-F4c.md`).
 > **Fuera de alcance:** la API de Mercado Pago o de cualquier banco (`PLAN.md` §3), reportes de bancos (se suman cuando haya un archivo de ejemplo), transferencias entre cuentas propias como entidad, categorizar solo por comercio (este reporte no trae comercio), compras con tarjeta de crédito (van por el resumen de la tarjeta), USD.
-> Estado al 10/12/2026: el usuario aprobó las nueve decisiones. **Se implementa cuando se cumplan dos cosas:** F8a y F4c en `main` (§6) y las verificaciones V1 a V4 del §0 hechas.
+> Estado al 14/12/2026:
+> - **Base:** `main` en `4b8d786`, con F8a, F4c, R1, R2c y R2d.
+> - **Verificaciones:** el usuario contestó V1 a V4 (§0).
+> - **Decisiones:** la 1 a la 7 y la 9, aprobadas el 10/12. La 8 cambia por el menú de R1 y queda **a confirmar** (§1).
+> - **Se implementa** con el OK del usuario a estos cambios.
 
 ---
 
@@ -23,19 +27,19 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 - **El período del reporte va por fecha de acreditación**, no por fecha de la operación. Una fila de fines del mes anterior puede aparecer en el reporte de este mes, y dos reportes pueden pisarse. Por eso hay que recordar lo ya procesado (decisión 6).
 - **No trae moneda:** se asume ARS, porque es el saldo en pesos de la cuenta.
 
-### A verificar antes de implementar (lo hace el usuario)
-| # | Qué | Cómo | Qué decide |
+### Verificaciones del usuario (contestadas el 14/12)
+| # | Qué se preguntó | Resultado | Qué decide |
 |---|---|---|---|
-| V1 | ¿El offset es real? | Buscá en el archivo una fila entre las 23:00 y las 23:59, y mirá esa misma operación en Actividad de Mercado Pago. Si la app la muestra a la 1 de la mañana **del día siguiente**, el offset es real | Si es real, la fecha se convierte a hora de Buenos Aires con el offset (lo que propone este plan). Si la app muestra el mismo día y hora que el archivo, se toma la fecha tal cual, sin convertir |
-| V2 | ¿Las entradas chicas de madrugada, sin medio de pago, son rendimientos? | Compará una con Actividad | Si lo son, se proponen agrupadas (decisión 2). Si no, se tratan como cualquier entrada |
-| V3 | ¿Cómo llega el archivo al iPhone? | ¿El reporte se descarga desde la app de Mercado Pago en el iPhone, o solo desde la web en la PC? | El primer paso de la checklist (§8). La bóveda editable está en el iPhone, y la PC es solo consulta (`PLAN-F8.md`, decisión 3) |
-| V4 | ¿Hay otra descarga con descripción? | Buscá en Actividad si hay otro archivo (aunque sea Excel) con una columna de detalle | Si existe, se le agrega un segundo parser en otra tanda, que podría proponer la categoría por comercio. No cambia este plan |
+| V1 | ¿El offset es real? | **Sí.** Una operación que el archivo muestra cerca de la medianoche a −04:00, Actividad la muestra al **día siguiente, cerca de la 1 de la mañana** | La fecha se convierte a hora de Buenos Aires con el offset (`instantToLocal`, §2) |
+| V2 | ¿Las entradas chicas de madrugada, sin medio de pago, son rendimientos? | **Sí** | Se proponen agrupadas en un ingreso, que confirmás vos (decisión 2) |
+| V3 | ¿Cómo llega el archivo al iPhone? | **Solo desde la web, en la PC** | El primer paso de la checklist (§8) explica cómo pasarlo por iCloud Drive y abrirlo desde Archivos. La bóveda editable está en el iPhone, y la PC es solo consulta (`PLAN-F8.md`, decisión 3) |
+| V4 | ¿Hay otra descarga con descripción? | **Todavía no lo viste** | Queda pendiente para otra tanda: si existe, un segundo parser podría proponer la categoría por comercio. No frena F9 |
 
 ---
 
 ## 1. Decisiones (confirmadas)
 
-> Aprobadas por el usuario el 10/12/2026, tal como están.
+> Aprobadas por el usuario el 10/12/2026, tal como están. **La 8 cambió el 14/12 y queda a confirmar:** el menú de R1 reemplazó al encabezado para el que estaba pensada.
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
@@ -46,8 +50,8 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 | 5 | Lo que ya cargaste a mano | La app **sugiere** el movimiento que coincide (mismo monto, ±1 día) y **vos confirmás** "Ya lo cargué". Nunca se vinculan solos | Vincular automáticamente si hay un solo candidato | Dos gastos del mismo monto en días seguidos son comunes (un café, un boleto). Un vínculo equivocado haría desaparecer un gasto real |
 | 6 | Cómo se recuerda lo procesado | **Una colección nueva, `importRows`, y sube `DATA_VERSION`** (a 5: la 4 es de F4c). Borrar un movimiento importado borra también su marca, y la fila vuelve a pendientes | (b) Un campo en el movimiento. (c) Una lista en `settings` | (b) no cubre lo ignorado, que no tiene movimiento. (c) crece sin límite y se reescribe entera. La versión sube porque una app anterior exportaría backups sin la colección nueva (F8 solo exporta las que conoce), y al restaurarlos se perdería. Con la v5 en disco, esa app pide actualizar |
 | 7 | Formatos | **Solo este reporte de Mercado Pago**, reconocido por su encabezado exacto. Los bancos se suman con un parser propio cada uno, cuando haya un archivo de ejemplo | Mapeo genérico de columnas, como dice `PLAN.md` §3 | Este plan se aparta de `PLAN.md` §3. El mapeo genérico no resuelve la falta de descripción, y aceptar "cualquier CSV" hace imposible fallar cerrado: un parser fijo sabe exactamente qué esperar y se testea contra eso |
-| 8 | Navegación | El encabezado de Home pasa a tener **Tarjetas, Más y Bloquear**. **Más** abre una pantalla con **Backup** e **Importar de Mercado Pago** (y, a futuro, Estadísticas) | Un cuarto botón en el encabezado | Con cuatro botones, el encabezado no entra en 375 px. F8a hoy agrega "Backup" al encabezado: F9 lo mueve a Más (§6) |
-| 9 | Orden | F9 **después de F8a**, y **antes de F5–F7** | Después de F7, como dice `PLAN.md` | Importar mete muchos movimientos de una vez y sube `dataVersion`: conviene tener backup antes. Adelantarla a F5–F7 responde a lo que más te cuesta hoy, que es seguirle el rastro a Mercado Pago |
+| 8 | Lugar en el menú (**a confirmar**) | **Importar** es una pestaña del menú, con su propio ícono. **Ajustes** sale del menú y pasa a un botón con engranaje en la barra de arriba, al lado de Bloquear. El menú queda en 6 pestañas: Cargar, Historial, Resumen, Tarjetas, Backup e Importar | (b) Siete pestañas. (c) Importar como un botón adentro de Historial. (d) La salida de R1 (`PLAN-R1.md`, riesgo 1): Backup pasa a la barra de arriba | R1 midió que 6 pestañas entran justas a 375px (unos 58px cada una), pero R2c sumó Ajustes como sexta, y con Importar serían 7 (unos 50px): el texto no se lee. Ajustes se usa poco (cambiar la frase, Face ID), así que puede ir arriba. Backup se usa todas las semanas y el recordatorio lleva ahí. (c) esconde una tarea frecuente |
+| 9 | Orden | F9 **después de F8a**, y **antes de F5–F7** | Después de F7, como dice `PLAN.md` | Importar mete muchos movimientos de una vez y sube `dataVersion`: conviene tener backup antes. Adelantarla a F5–F7 responde a lo que más te cuesta hoy, que es seguirle el rastro a Mercado Pago. **Cumplida:** F8a y F4c ya están en `main`, y F5–F7 todavía no |
 
 ---
 
@@ -58,7 +62,7 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 - **Encabezado exacto** (las 12 columnas, en orden). Si no coincide: `ImportFormatError('not-mp-report')`.
 - Cada fila tiene exactamente 12 campos. **Si aparece una comilla doble en cualquier lugar**, se rechaza: el formato visto no las usa, y aceptarlas obligaría a adivinar un dialecto de CSV.
 - `TRANSACTION_AMOUNT` con la forma `^-?\d{1,13}\.\d{2}$`. Se convierte a centavos con aritmética de dígitos, como `parseAmountInput` (sin `parseFloat`). El signo da la dirección y `amountMinor` es el valor absoluto. Una fila en cero no se importa, y se informa cuántas hubo.
-- `TRANSACTION_DATE` con la forma `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$`. Se convierte con `instantToLocal(text)`, que va en `dates.ts` porque el lint prohíbe `new Date(x)` fuera de ahí. Devuelve la fecha y la hora de Buenos Aires (`{ date: LocalDate; time: 'HH:MM' }`), o `null`. Si V1 dice que el offset no es real, `instantToLocal` se reemplaza por cortar los primeros 10 caracteres, y la hora sale del texto.
+- `TRANSACTION_DATE` con la forma `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$`. Se convierte con `instantToLocal(text)`, que va en `dates.ts` porque el lint prohíbe `new Date(x)` fuera de ahí. Devuelve la fecha y la hora de Buenos Aires (`{ date: LocalDate; time: 'HH:MM' }`), o `null`. El offset es real (V1): una fila de las 23:30 a −04:00 queda a las 00:30 del día siguiente, como la muestra Mercado Pago.
 - `SOURCE_ID`: solo dígitos.
 - `TRANSACTION_TYPE`, `PAYMENT_METHOD_TYPE` y `SUB_UNIT` se guardan **crudos**. Un valor desconocido no rechaza el archivo: esa fila queda pendiente con el valor crudo como pista, y nunca se resuelve sola.
 - Clave de la fila: `SOURCE_ID|TRANSACTION_TYPE|TRANSACTION_DATE|TRANSACTION_AMOUNT`. Si se repite **dentro del archivo**, se rechaza el archivo: en un reporte sano no pasa.
@@ -72,7 +76,7 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 
 ### Clasificación (`classifyRows(report, snapshot, importRows)`, pura)
 Para cada fila, en este orden:
-1. **Ya procesada** (su clave está en `importRows`): no se muestra. Hay un contador, y "Ver procesadas" las lista sin acciones.
+1. **Ya procesada** (su clave está en `importRows`): no se muestra. Hay un contador, y "Ver procesadas" las lista. Las que marcaste con **"Ya lo cargué"** o **"Ignorar"** tienen **"Volver a pendientes"**: borra solo la marca, y el movimiento que hayas cargado a mano queda. Así se deshace un vínculo equivocado sin perder nada (riesgo 5). Las importadas no lo tienen: para esas se borra el movimiento, y la fila vuelve sola (§4). Si no, el movimiento importado quedaría y la fila volvería a ofrecerse, y podrías cargarlo dos veces.
 2. **Par anulado dentro del archivo** (un `SETTLEMENT` y un `REFUND` con el mismo `SOURCE_ID` y montos opuestos): las dos se descartan solas (decisión 2) y se informan con un contador.
 3. **Reintegro de una compra ya importada** (un `REFUND` cuyo `SOURCE_ID` tiene un `SETTLEMENT` en `importRows` con decisión `imported`): pendiente, con "Anular el gasto" (decisión 3).
 4. **Parece rendimiento:** entrada, `SETTLEMENT`, sin `PAYMENT_METHOD_TYPE` y sin `SUB_UNIT`. Va al grupo de rendimientos (decisión 2).
@@ -89,7 +93,7 @@ Un movimiento existente es candidato para una fila si cumple todo esto:
 Se sugiere el de fecha más cercana. Si hay empate, se muestran todos. Vincular es siempre un toque tuyo (decisión 5). Cualquier cuenta sirve, no solo la de Mercado Pago, porque un gasto cargado a mano con la cuenta equivocada igual es el mismo gasto.
 
 ### Pantalla (`ImportScreen.tsx`)
-1. **Más → Importar de Mercado Pago → elegir el archivo** (`<input type="file" accept=".csv,text/csv">`).
+1. **Pestaña Importar del menú → elegir el archivo** (`<input type="file" accept=".csv,text/csv">`). Como Cargar, la pantalla queda montada y oculta al cambiar de pestaña: lo que estabas resolviendo no se pierde si vas a mirar el Historial.
 2. **Resumen** con datos de ejemplo: "Del 1 al 10 dic: 30 salidas y 20 entradas. 2 compras anuladas con su reintegro no se importan. 9 ya procesadas."
 3. **Cuenta** donde se cargan los movimientos nuevos: por defecto, la cuenta por defecto "Mercado Pago" (`wallet`, ARS) si no está archivada; si no, la primera cuenta en ARS. Se puede cambiar. Tiene que ser en ARS.
 4. **Pendientes, agrupados por día** (fecha de Buenos Aires), de lo más nuevo a lo más viejo. Cada fila muestra:
@@ -127,9 +131,10 @@ export interface ImportRow {
 - Va cifrado como cualquier registro. El `SOURCE_ID` nunca queda en claro en el disco (test 13).
 
 ### `VaultStore` (`DATA_VERSION = 5`)
-- **Por qué la 5:** F4c (pagos de resumen) ya está aprobada, se implementa apenas F8a esté en `main`, y usa la 4 para `cardPayments`. F9 además espera las verificaciones V1 a V4. Si igual entrara antes que F4c, F9 toma la 4 y F4c pasa a la 5: la que entra segunda sube un número y agrega el fixture de la otra.
+- **Por qué la 5:** `main` está en la 4, que es la de F4c (`cardPayments`).
 - La colección `importRows` se carga en `load()` y entra en `VaultSnapshot.importRows`. El nombre del campo tiene que ser igual al de la colección: lo exige un test de F8a, que compara los campos del snapshot con `BACKUP_COLLECTIONS`. La migración de `settings` a la v5 es la genérica de F4a, sin cambios.
-- **Invariante:** no puede haber un registro `importRows` en disco mientras `settings.dataVersion` sea menor que 5. Se cumple porque `load()` migra antes de emitir, como en F4a y F4b.
+- **Invariante:** no puede haber un registro `importRows` en disco mientras `settings.dataVersion` sea menor que 5. Se cumple porque `load()` migra antes de emitir, como en F4a y F4b. Además `load()` lo chequea, igual que F4c con `cardPayments`: si hay `importRows` en una bóveda anterior a la 5, `CorruptDataError('importRows')`.
+- **Cifrado (R2c):** `importRows` es un `EncryptedRepo` más. Se cifra con la DEK y AAD `billetera/v2/importRows/<id>`, sin nada propio. Cambiar la frase y la migración de R2c copian todos los registros, también los de colecciones nuevas (`r2c-entrega`, sección "Lo que cruza").
 - `importBatch(batch, accountId)`:
   1. Valida cada decisión contra el snapshot actual: la clave no está ya en `importRows`, el candidato de "Ya lo cargué" existe y no está vinculado, y la categoría existe y no está archivada. Los movimientos nuevos se arman con `domain.createTransaction`, con las mismas reglas que la carga rápida.
   2. "Anular el gasto" agrega un `delete` del movimiento vinculado.
@@ -139,7 +144,8 @@ export interface ImportRow {
 
   Si algo falla en la validación, no se guarda nada y el error dice qué fila ("Fila de las 23:30 del sáb 6 dic: esa categoría está archivada").
 - `deleteTransaction(id)` borra también, en la misma transacción, las `importRows` vinculadas a ese movimiento: la fila vuelve a pendientes la próxima vez (decisión 6). Lo mismo con el ingreso agrupado de rendimientos, que devuelve todas sus filas.
-- `exportData()` (F8) incluye `importRows`.
+- `exportData()` (F8) incluye `importRows`, y `VaultExport` suma el campo.
+- `unmarkImportRow(id)`: borra una marca `matched` o `ignored` ("Volver a pendientes", §3). Con `imported` o `refunded` da `ValidationError('in-use')`.
 
 ---
 
@@ -159,24 +165,31 @@ export interface ImportRow {
 | `src/domain/mp-report.ts` (nuevo) | `parseMpReport`, `MpRow`, `MpReport` e `ImportFormatError`. Puro |
 | `src/domain/reconcile.ts` (nuevo) | `classifyRows` y `matchCandidates`. Puro |
 | `src/domain/import-row.ts` (nuevo) | `ImportRow` y `parseImportRow` |
-| `src/domain/dates.ts` | `instantToLocal(text)` (o el corte de fecha, según V1) |
+| `src/domain/dates.ts` | `instantToLocal(text)`: el offset es real (V1) |
 | `src/domain/errors.ts`, `index.ts` | Códigos y exports |
-| `src/app/vault-store.ts` | **Compartido con F8a y F4c.** `DATA_VERSION = 5`, la colección `importRows`, `importBatch`, `deleteTransaction` con sus marcas y `exportData` con `importRows` |
+| `src/app/vault-store.ts` | `DATA_VERSION = 5`, la colección `importRows`, `importBatch`, `deleteTransaction` con sus marcas y `exportData` con `importRows` |
 | `src/app/use-vault.ts`, `src/app/index.ts` | `EMPTY_SNAPSHOT.importRows = []` y exports |
-| `src/backup/format.ts`, `src/app/backup.ts` | **Compartidos con F8a y F4c.** `'importRows'` en `BACKUP_COLLECTIONS` e `importRows: 5` en `REQUIRED_SINCE` (obligatoria desde la v5). El `switch` exhaustivo de `sealBackup` obliga a tomarla de `exportData()` |
-| `src/ui/MoreScreen.tsx` (nuevo) | Backup e Importar de Mercado Pago (decisión 8) |
+| `src/app/backup.ts` | El caso `importRows` del `switch` exhaustivo de `sealBackup`. El formato del backup sigue siendo el 2 de R2c: una colección nueva no cambia el cifrado |
+| `src/backup/format.ts` | `'importRows'` en `BACKUP_COLLECTIONS` e `importRows: 5` en `REQUIRED_SINCE` (obligatoria desde la v5) |
+| `src/ui/icons.tsx` | Un ícono para Importar (por ejemplo, una flecha hacia una bandeja). Se agrega al final de `SHAPES`, como pide la nota de R1 |
 | `src/ui/ImportScreen.tsx` (nuevo) | §3 |
-| `src/ui/HomeScreen.tsx` | **Compartido con F8a.** El botón Backup pasa a **Más** |
-| `src/ui/error-messages.ts` | **Compartido con F8a y F4c.** Mensajes de `ImportFormatError` y de `importBatch` |
-| `src/styles.css` | **Compartido con F8a.** Clases nuevas, sin estilos inline |
+| `src/ui/HomeScreen.tsx` | `'import'` en `type Module` y en `MODULES`. La pantalla queda montada y oculta, como Cargar. Con la decisión 8, `'settings'` sale de `MODULES` y pasa a un botón en `.app-bar`, al lado de Bloquear |
+| `src/ui/error-messages.ts` | Mensajes de `ImportFormatError` y de `importBatch` |
+| `src/styles.css` | Clases nuevas, sin estilos inline. `.module-nav` sigue en 6 columnas |
 | Tests | `mp-report.test.ts`, `reconcile.test.ts` e `import-row.test.ts` (nuevos), y los compartidos `vault-store.test.ts`, `backup.test.ts` y `error-messages.test.ts` |
 | `src/domain/mp-report.fixture.ts` (nuevo) | El CSV inventado de los tests |
 
-### Archivos compartidos con F8a y F4c
-- **F8a** está terminada en su rama, sin mergear todavía. Toca `vault-store.ts`, `HomeScreen.tsx`, `error-messages.ts`, `styles.css`, `session.tsx` y los módulos de backup.
-- **F4c** (pagos de resumen, `docs/PLAN-F4c.md`) está aprobada y se implementa después de F8a. Toca `vault-store.ts`, `CardsScreen.tsx`, `error-messages.ts` y los módulos de backup, y usa `dataVersion` 4.
-
-**Regla:** F9 se implementa recién cuando F8a y F4c estén en `main`, y su rama parte de ese `main`. No hace falta pedirles nada a esas sesiones: el cambio del botón Backup a Más lo hace F9 (decisión 8). Además, por la regla de F8 (`PLAN-F8.md` §1, "Regla a futuro"), subir a la v5 agrega a `backup.test.ts` un payload de la v4 (con `cardPayments` y sin `importRows`), que tiene que restaurarse bien.
+### Base y contratos que F9 respeta
+F8a, F4c, R1, R2c y R2d ya están en `main` (`4b8d786`), y la rama de F9 parte de ahí.
+- **Backup:**
+  - formato 2 (R2c), que sigue importando el formato 1;
+  - `'importRows'` en `BACKUP_COLLECTIONS`, e `importRows: 5` en `REQUIRED_SINCE`;
+  - el `switch` de `sealBackup` toma la colección de `exportData()`;
+  - el test de F8a que compara los campos del snapshot con `BACKUP_COLLECTIONS` obliga a que el campo se llame `importRows`.
+- **Adaptador (R2c):** F9 no agrega métodos. Usa `transaction`, como todas las escrituras. Si un test arma un adaptador falso, tiene que implementar la interfaz completa (`getAllRecords`, `swapVault` y `updateMeta` incluidos).
+- **Cifrado (R2c):** nada propio. `EncryptedRepo` ya usa la DEK y el AAD v2.
+- **Menú (R1):** decisión 8.
+- **Regla de F8** (`PLAN-F8.md` §1, "Regla a futuro"): subir a la v5 agrega a `backup.test.ts` un payload de la v4, con `cardPayments` y sin `importRows`, que tiene que restaurarse bien. Se prueba en los formatos 1 y 2 del backup.
 
 ---
 
@@ -223,17 +236,25 @@ Todos con el CSV inventado. **Ningún dato real.**
 
 **`backup.test.ts` (compartido con F8):**
 
-16. La ida y vuelta del backup incluye `importRows`. Un payload v4 sin `importRows` se restaura con `importRows: []`. Un payload v5 sin `importRows` da `CorruptBackupError`. El test de F8a que compara los campos del snapshot con `BACKUP_COLLECTIONS` sigue pasando.
+16. Backup:
+    - la ida y vuelta incluye `importRows`;
+    - un payload v4 sin `importRows`, en formato 1 y en formato 2, se restaura con `importRows: []`;
+    - un payload v5 sin `importRows` da `CorruptBackupError`;
+    - el test de F8a que compara los campos del snapshot con `BACKUP_COLLECTIONS` sigue pasando;
+    - los datos dorados de R2c (bóveda v1 y backup formato 1) siguen migrando y restaurando igual.
+17. "Volver a pendientes": con `matched` o `ignored`, borra la marca y deja el movimiento; con `imported`, `in-use`. Ida y vuelta con un `VaultStore` nuevo.
 
 **`error-messages.test.ts`:**
 
-17. Cada error de importación tiene su propio mensaje, sin datos.
+18. Cada error de importación tiene su propio mensaje, sin datos.
 
 ---
 
 ## 8. Verificación
 
-1. **Implementer:** `typecheck`, `lint`, `test` y `build` en verde. Sin `any`, sin `style={{}}`, sin dependencias nuevas y con la CSP igual.
+1. **Implementer:**
+   - en verde: `npm run typecheck`, `npx eslint . --ignore-pattern ".claude/**"`, `npx vitest run --exclude ".claude/**" --exclude "**/node_modules/**"` y `npm run build` (las exclusiones evitan los worktrees de otras sesiones dentro del repo);
+   - sin `any`, sin `style={{}}`, sin dependencias nuevas y con la CSP igual.
 2. **Líder:**
    - revisión del diff, con foco en el parser (falla cerrada), en el invariante de la v5 y en que nada que se ejecute al renderizar pueda lanzar;
    - en el navegador, con `preview` a 375×812 y el CSV inventado:
@@ -243,8 +264,13 @@ Todos con el CSV inventado. **Ningún dato real.**
      - borrar un movimiento importado;
      - que la consola no muestre errores ni violaciones de CSP.
 3. **Usuario, en el iPhone** (con datos de prueba y un reporte real):
-   1. **Llevá el reporte a Archivos** (V3) y anotá cómo lo hiciste: es el paso que más puede trabar.
-   2. Más → Importar de Mercado Pago → elegí el archivo. *Si aparece gris y no se puede elegir,* anotalo: se saca el filtro `accept`.
+   1. **Pasá el reporte de la PC al iPhone** (V3: solo se descarga desde la web):
+      - en la PC, descargá el reporte desde la web de Mercado Pago;
+      - copialo a **iCloud Drive**, con la app iCloud para Windows o subiéndolo en icloud.com (Drive → subir);
+      - en el iPhone, abrí **Archivos → iCloud Drive** y comprobá que esté (puede tardar un poco en sincronizar).
+
+      Anotá si algo de esto trabó.
+   2. En la app, pestaña **Importar** → elegí el archivo desde iCloud Drive. *Si aparece gris y no se puede elegir,* anotalo: se saca el filtro `accept`.
    3. El resumen coincide con lo que ves en Actividad.
    4. Una operación de cerca de la medianoche aparece en el día correcto (V1).
    5. Las compras anuladas no aparecen, y los rendimientos aparecen agrupados (V2).
@@ -260,7 +286,7 @@ Todos con el CSV inventado. **Ningún dato real.**
 1. **Sin descripción, conciliar lleva trabajo:** cada fila pendiente necesita que recuerdes qué fue. La hora, la pista y las coincidencias ayudan, pero no lo resuelven. Si aparece un export con descripción (V4), un segundo parser puede proponer categorías.
 2. **El auto-bloqueo durante la conciliación:** lo mitigan los lotes parciales y el reabrir sin repetir (§3).
 3. **El formato puede cambiar:** Mercado Pago puede cambiar el reporte sin aviso. El encabezado exacto lo detecta, y el archivo se rechaza entero, sin importar nada a medias. Se actualiza el parser con un archivo nuevo.
-4. **Inferencias sin confirmar:** el offset (V1) y los rendimientos (V2) se basan en una muestra. Por eso se verifican antes de implementar, y los rendimientos siempre los confirmás vos.
-5. **Un vínculo equivocado** ("Ya lo cargué" con el movimiento que no era): se deshace borrando el movimiento, y la fila vuelve a pendientes. El movimiento manual se pierde, y hay que volver a cargarlo. Es el costo de no tener edición de movimientos.
+4. **Inferencias:** el offset (V1) y los rendimientos (V2) ya se confirmaron, pero con una muestra. Por eso los rendimientos siempre los confirmás vos, y los tests cubren los dos lados de la medianoche.
+5. **Un vínculo equivocado** ("Ya lo cargué" con el movimiento que no era): se deshace con "Volver a pendientes" en "Ver procesadas" (§3). El movimiento que cargaste a mano queda, y la fila vuelve a ofrecerse.
 6. **El CSV en claro en el teléfono:** depende de que lo borres (§5).
 7. **Cambio de versión:** `DATA_VERSION` 5 sigue la regla de F4a y F4b (invariante del §4), con el fixture de la v4 que exige F8. Si el orden con F4c se invierte, se intercambian los números (§4).
