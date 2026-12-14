@@ -239,6 +239,7 @@ Si en el medio se bloquea la app o se cancela, se descarta todo lo que había en
 3. **Vos, en el iPhone. Tanda R2c:**
    0. **Antes de aceptar la actualización, hacé un backup** (decisión 1).
    1. Aceptá la actualización, desbloqueá, y fijate que esté todo.
+      **Si el desbloqueo falla con la frase correcta, no reintentes: avisá.** La migración no escribió nada y la bóveda sigue como antes, así que volver a publicar la versión anterior te devuelve el acceso. (El envolver y desenvolver la clave se probó en Node y en Chromium, todavía no en el Safari del iPhone.)
    2. Cambiá la frase, bloqueá y entrá con la nueva. Hacé un backup nuevo.
 4. **Vos, en el iPhone. Tanda R2d:**
    1. Activá Face ID desde Ajustes.
