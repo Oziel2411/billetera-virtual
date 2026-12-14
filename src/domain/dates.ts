@@ -156,3 +156,47 @@ export function compareDates(a: LocalDate, b: LocalDate): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
 }
+
+/** Fecha y hora local (`HH:MM`, de 00:00 a 23:59). */
+export interface LocalInstant {
+  readonly date: LocalDate;
+  readonly time: string;
+}
+
+const INSTANT_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3})([+-])([0-9]{2}):([0-9]{2})$/;
+
+/**
+ * Un instante ISO con offset (`2026-12-06T23:30:00.000-04:00`) en fecha y hora de `timeZone`.
+ * El offset es real (docs/PLAN-F9.md, V1): las 23:30 a −04:00 son las 00:30 del día siguiente en
+ * Buenos Aires. `null` si el texto no tiene exactamente esa forma, si un campo está fuera de rango o
+ * si la fecha local cae fuera de 2000–2100.
+ */
+export function instantToLocal(text: string, timeZone: string = DEFAULT_TIME_ZONE): LocalInstant | null {
+  const match = INSTANT_RE.exec(text);
+  if (match === null) return null;
+  const n = (index: number): number => parseInt(match[index] ?? '', 10);
+  const [year, month, day, hour, minute, second, millis] = [n(1), n(2), n(3), n(4), n(5), n(6), n(7)];
+  const [offsetHours, offsetMinutes] = [n(9), n(10)];
+  if (!isLocalDate(text.slice(0, 10))) return null;
+  if (hour > 23 || minute > 59 || second > 59 || offsetHours > 14 || offsetMinutes > 59) return null;
+  const sign = match[8] === '-' ? -1 : 1;
+  const offsetMs = sign * (offsetHours * 60 + offsetMinutes) * 60_000;
+  const instant = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millis) - offsetMs);
+  if (Number.isNaN(instant.getTime())) return null;
+  let date: LocalDate;
+  try {
+    date = todayIn(instant, timeZone);
+  } catch (error) {
+    if (error instanceof InvalidDateError) return null;
+    throw error;
+  }
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const pick = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
+  const time = `${pick('hour')}:${pick('minute')}`;
+  return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time) ? { date, time } : null;
+}

@@ -164,6 +164,7 @@ function sortSnapshot(snapshot: VaultSnapshot): VaultSnapshot {
     cards: sort(snapshot.cards),
     transactions: sort(snapshot.transactions),
     cardPayments: sort(snapshot.cardPayments),
+    importRows: sort(snapshot.importRows),
   };
 }
 
@@ -447,7 +448,7 @@ describe('versiones de datos (payloads armados a mano)', () => {
     };
   }
 
-  it('v1: sin cards y con movimientos de F3 → se acepta, queda en v4 y con cards: []', async () => {
+  it('v1: sin cards y con movimientos de F3 → se acepta, queda en la versión actual y con cards: []', async () => {
     const staged = await stageBackupWithKey(await sealHand(handPayload(1, { transactions: [f3Tx] })), key);
     expect(staged.summary.dataVersion).toBe(1);
     expect((await staged.store.exportData()).settings.dataVersion).toBe(DATA_VERSION);
@@ -478,7 +479,7 @@ describe('versiones de datos (payloads armados a mano)', () => {
     await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
   });
 
-  it('v3 armado a mano, sin cardPayments → se acepta, queda en v4 y con cardPayments: []', async () => {
+  it('v3 armado a mano, sin cardPayments → se acepta, queda en la versión actual con cardPayments e importRows vacíos', async () => {
     const tx = { ...f3Tx, source: { kind: 'card', cardId, installments: 3 } };
     const staged = await stageBackupWithKey(await sealHand(handPayload(3, { cards: [card], transactions: [tx] })), key);
     expect(staged.summary.dataVersion).toBe(3);
@@ -487,8 +488,9 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().cardPayments).toStrictEqual([]);
     expect(store.getSnapshot().cards).toStrictEqual([card]);
     const exported = await store.exportData();
-    expect(exported.settings.dataVersion).toBe(4);
+    expect(exported.settings.dataVersion).toBe(DATA_VERSION);
     expect(exported.cardPayments).toStrictEqual([]);
+    expect(exported.importRows).toStrictEqual([]);
   });
 
   it('un payload v3 con pagos de resumen → CorruptBackupError (la colección empieza en v4)', async () => {
@@ -502,8 +504,32 @@ describe('versiones de datos (payloads armados a mano)', () => {
     await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
   });
 
-  it('v5 → UnsupportedDataVersionError', async () => {
+  it('v4 armado a mano, con un pago y sin importRows (F9) → se acepta y queda en v5 con importRows: []', async () => {
+    const payment = { id: '77777777-7777-4777-8777-777777777777', cardId, statement: '2026-12', date: '2027-01-05', debtCurrency: 'ARS', appliedMinor: 100 };
+    const staged = await stageBackupWithKey(
+      await sealHand(handPayload(4, { cards: [card], transactions: [], cardPayments: [payment] })),
+      key,
+    );
+    expect(staged.summary.dataVersion).toBe(4);
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+    expect(store.getSnapshot().cardPayments).toStrictEqual([payment]);
+    expect((await store.exportData()).settings.dataVersion).toBe(5);
+  });
+
+  it('un payload v4 con filas importadas → CorruptBackupError (la colección empieza en v5)', async () => {
+    const mark = { id: '88888888-8888-4888-8888-888888888888', provider: 'mercadopago', key: 'k', decision: 'ignored' };
+    const text = await sealHand(handPayload(4, { cards: [], transactions: [], cardPayments: [], importRows: [mark] }));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('un payload v5 sin importRows → CorruptBackupError (es obligatoria desde la v5)', async () => {
     const text = await sealHand(handPayload(5, { cards: [], transactions: [], cardPayments: [] }));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v6 → UnsupportedDataVersionError', async () => {
+    const text = await sealHand(handPayload(6, { cards: [], transactions: [], cardPayments: [], importRows: [] }));
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
 
@@ -748,6 +774,33 @@ describe('R2c: formato 1 y formato 2', () => {
     const reopened = new VaultStore(reopen(name), dek);
     await reopened.load();
     expect(reopened.getSnapshot().transactions).toHaveLength(1);
+  });
+
+  it('formato 1 con un payload v4 (sin importRows, F9) se restaura con importRows: []', async () => {
+    const payload = {
+      kind: 'billetera-backup-payload',
+      dataVersion: 4,
+      exportedOn: '2026-12-02',
+      collections: {
+        settings: [{ id: SETTINGS_ID, dataVersion: 4 }],
+        accounts: DEFAULT_ACCOUNTS,
+        categories: DEFAULT_CATEGORIES,
+        cards: [],
+        transactions: [],
+        cardPayments: [],
+      },
+      pad: '',
+    };
+    const v1Text = await asFormat1(await sealHand(payload));
+    const staged = await stageBackup(new File([v1Text], 'b.json'), PASSPHRASE);
+    expect(staged.summary.dataVersion).toBe(4);
+    const { adapter, name } = freshDb();
+    await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+    const dek = await unlockVault(reopen(name), PASSPHRASE);
+    const reopened = new VaultStore(reopen(name), dek);
+    await reopened.load();
+    expect(reopened.getSnapshot().importRows).toStrictEqual([]);
+    expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
   });
 
   it('formato 1 con la frase incorrecta da WrongPassphraseError', async () => {

@@ -1379,3 +1379,119 @@ select optgroup {
     max-width: 40rem;
   }
 }
+
+/* F9: Importar de Mercado Pago, y Ajustes en la barra de arriba (docs/PLAN-F9.md, decisión 8) */
+.app-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.app-bar-actions .icon-button {
+  min-width: var(--touch);
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: center;
+}
+
+.app-bar-actions .icon-button[aria-current='page'] {
+  background: var(--field);
+  border-color: transparent;
+}
+
+.app-bar-actions .icon-button[aria-current='page'] .icon {
+  color: var(--accent);
+}
+
+.import-screen > .status,
+.import-screen > .error {
+  margin: 1rem 0 0;
+}
+
+.import-summary .field select,
+.import-row-actions select {
+  width: 100%;
+}
+
+.import-day h3 {
+  margin: 0.75rem 0 0.5rem;
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.import-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-row {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.import-row p {
+  margin: 0;
+}
+
+.import-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.import-row-time {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.import-row-amount {
+  font-size: 1.15rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.import-match {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-field);
+  background: var(--field);
+}
+
+.import-match button {
+  justify-self: start;
+}
+
+.import-row-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.import-save {
+  position: sticky;
+  bottom: 0;
+  margin-top: 1rem;
+  padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom));
+  background: var(--bg-bottom);
+}
+
+.import-save button {
+  width: 100%;
+}
+
+@media (min-width: 48rem) {
+  .import-screen {
+    max-width: 40rem;
+  }
+}

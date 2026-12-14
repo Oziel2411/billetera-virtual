@@ -9,6 +9,7 @@ const EMPTY_SNAPSHOT: VaultSnapshot = {
   cards: [],
   transactions: [],
   cardPayments: [],
+  importRows: [],
   lastBackupOn: null,
 };
 const getEmpty = (): VaultSnapshot => EMPTY_SNAPSHOT;

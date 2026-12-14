@@ -18,6 +18,7 @@ export type ValidationCode =
   | 'note-too-long'
   | 'invalid-payment'
   | 'statement-paid'
+  | 'already-imported'
   | 'in-use'
   | 'not-found';
 

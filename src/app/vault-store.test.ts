@@ -5,6 +5,8 @@ import { KDF_ITERATIONS, deriveKey, generateSalt } from '../crypto';
 import {
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
+  classifyRows,
+  parseMpReport,
   SETTINGS_ID,
   monthOf,
   parseLocalDate,
@@ -14,10 +16,11 @@ import {
   isRecord,
   InvalidEntityError,
 } from '../domain';
-import type { TransactionInput, ValidationCode, YearMonth } from '../domain';
+import type { MpRow, TransactionInput, ValidationCode, YearMonth } from '../domain';
+import { SAMPLE_REPORT, mpReportText } from '../domain/mp-report.fixture';
 import { DexieAdapter, EncryptedRepo, isUuid } from '../storage';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from '../storage';
-import { CorruptDataError, UnsupportedDataVersionError } from './errors';
+import { CorruptDataError, ImportBatchError, UnsupportedDataVersionError } from './errors';
 import { DATA_VERSION, VaultStore } from './vault-store';
 import type { VaultSnapshot } from './vault-store';
 
@@ -348,7 +351,7 @@ describe('VaultStore: escrituras', () => {
   });
 });
 
-describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
+describe('VaultStore: tarjetas, cuotas, pagos y versiones de datos', () => {
   const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
   const visa = { name: 'Visa Galicia', closingDay: 28, dueDay: 8 };
 
@@ -363,6 +366,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
       cards: sort(snapshot.cards),
       transactions: sort(snapshot.transactions),
       cardPayments: sort(snapshot.cardPayments),
+      importRows: sort(snapshot.importRows),
     };
   };
 
@@ -373,15 +377,15 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
   }
 
-  it('una bóveda nueva siembra dataVersion 4 y los mismos 19 registros', async () => {
+  it('una bóveda nueva siembra la versión actual (5) y los mismos 19 registros', async () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
     expect(await adapter.countRecords()).toBe(19);
     expect(store.getSnapshot().cards).toStrictEqual([]);
     expect(store.getSnapshot().cardPayments).toStrictEqual([]);
-    expect(DATA_VERSION).toBe(4);
-    expect((await readSettings(adapter))['dataVersion']).toBe(4);
+    expect(DATA_VERSION).toBe(5);
+    expect((await readSettings(adapter))['dataVersion']).toBe(5);
   });
 
   it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {
@@ -481,7 +485,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     );
   });
 
-  it('una bóveda v2 con compras de F4a (sin installments) carga con 1, migra a v4 y conserva claves desconocidas', async () => {
+  it('una bóveda v2 con compras de F4a (sin installments) carga con 1, migra a la versión actual y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     const seeded = new VaultStore(adapter, key);
     await seeded.load();
@@ -508,7 +512,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
       installments: 1,
     });
     const after = await readSettings(adapter);
-    expect(after['dataVersion']).toBe(4);
+    expect(after['dataVersion']).toBe(DATA_VERSION);
     expect(after['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
@@ -531,7 +535,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     });
   }
 
-  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a v4 conservando claves', async () => {
+  it('una bóveda v1 con movimientos de F3 carga igual y migra settings a la versión actual conservando claves', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     expect((await readSettings(adapter))['dataVersion']).toBe(1);
@@ -543,12 +547,12 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     expect(store.getSnapshot().cards).toStrictEqual([]);
 
     const settings = await readSettings(adapter);
-    expect(settings['dataVersion']).toBe(4);
+    expect(settings['dataVersion']).toBe(DATA_VERSION);
     expect(settings['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
   });
 
-  it('si la migración falla, load lanza y settings sigue en v1 (nada de v4 en disco)', async () => {
+  it('si la migración falla, load lanza y settings sigue en v1 (nada de la versión nueva en disco)', async () => {
     const { adapter, name } = freshDb();
     await makeV1Vault(adapter);
     const flaky = new FlakyAdapter(reopen(name));
@@ -641,7 +645,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     await expectRoundTrip(store, name);
   });
 
-  it('una bóveda v3 (sin cardPayments) carga, migra a v4 y conserva claves desconocidas', async () => {
+  it('una bóveda v3 (sin cardPayments) carga, migra a la versión actual y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     const seeded = new VaultStore(adapter, key);
     await seeded.load();
@@ -654,7 +658,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y dataVersion 4', () => {
     expect(store.getSnapshot().cardPayments).toStrictEqual([]);
     expect(store.getSnapshot().cards[0]?.id).toBe(card.id);
     const after = await readSettings(adapter);
-    expect(after['dataVersion']).toBe(4);
+    expect(after['dataVersion']).toBe(DATA_VERSION);
     expect(after['futuro']).toStrictEqual({ x: 1 });
     await expectRoundTrip(store, name);
     await store.createPayment({ cardId: card.id, statement: '2026-12', date: '2027-01-05', debtCurrency: 'ARS', appliedMinor: 100 });
@@ -823,6 +827,281 @@ describe('VaultStore: lastBackupOn (F8a)', () => {
       expect(error).toBeInstanceOf(CorruptDataError);
       if (error instanceof CorruptDataError) expect(error.collection).toBe('settings');
       expect(await adapter.countRecords()).toBe(before);
+    }
+  });
+});
+
+describe('VaultStore: importación de Mercado Pago (F9)', () => {
+  const mpAccountId = DEFAULT_ACCOUNTS.find((account) => account.name === 'Mercado Pago')?.id ?? '';
+  const otherIncomeId = DEFAULT_CATEGORIES.find((category) => category.name === 'Otros ingresos')?.id ?? '';
+  const report = parseMpReport(SAMPLE_REPORT);
+  const classified = classifyRows(report, []);
+
+  function pendingRow(sourceId: string): MpRow {
+    const found = classified.pending.find((pending) => pending.row.sourceId === sourceId);
+    if (found === undefined) throw new Error(`no está pendiente: ${sourceId}`);
+    return found.row;
+  }
+  const qr = pendingRow('900000000001'); // salida de $ 1.500, 7/12 a las 00:30
+  const online = pendingRow('900000000002'); // salida de $ 2.500,50, 5/12
+  const transfer = pendingRow('900000000004'); // entrada por transferencia
+
+  const byId = (snapshot: VaultSnapshot): VaultSnapshot => {
+    const sort = <T extends { readonly id: string }>(items: readonly T[]): T[] =>
+      [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
+    return {
+      ...snapshot,
+      accounts: sort(snapshot.accounts),
+      categories: sort(snapshot.categories),
+      cards: sort(snapshot.cards),
+      transactions: sort(snapshot.transactions),
+      cardPayments: sort(snapshot.cardPayments),
+      importRows: sort(snapshot.importRows),
+    };
+  };
+
+  async function expectRoundTrip(store: VaultStore, name: string): Promise<void> {
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
+  }
+
+  async function openStore(): Promise<{ store: VaultStore; adapter: DexieAdapter; name: string }> {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    return { store, adapter, name };
+  }
+
+  async function batchError(promise: Promise<unknown>): Promise<ImportBatchError> {
+    const error = await promise.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    if (!(error instanceof ImportBatchError)) throw new Error('se esperaba ImportBatchError');
+    return error;
+  }
+
+  it('ida y vuelta: categoría, ya lo cargué, ignorar, par anulado y rendimientos agrupados', async () => {
+    const { store, name } = await openStore();
+    const manual = await store.createTransaction({ ...baseInput, date: online.date, amountMinor: online.amountMinor, note: '' });
+    const pair = classified.cancelledPairs[0];
+    if (pair === undefined) throw new Error('falta el par anulado');
+
+    const result = await store.importBatch({
+      accountId: mpAccountId,
+      decisions: [
+        { kind: 'create', rows: [qr], categoryId: groceriesId, note: 'café' },
+        { kind: 'match', row: online, transactionId: manual.id },
+        { kind: 'ignore', rows: [transfer] },
+        { kind: 'refunded', rows: [...pair] },
+        { kind: 'create', rows: classified.yields, categoryId: otherIncomeId, note: '' },
+      ],
+    });
+    expect(result).toStrictEqual({ rows: 7, created: 2 });
+
+    const snapshot = store.getSnapshot();
+    const created = snapshot.transactions.filter((tx) => tx.id !== manual.id);
+    expect(created.find((tx) => tx.categoryId === groceriesId)).toMatchObject({
+      date: '2026-12-07',
+      amountMinor: 150000,
+      currency: 'ARS',
+      note: 'café',
+      source: { kind: 'account', accountId: mpAccountId },
+    });
+    // Rendimientos: 12,34 + 10,00, con la fecha del último.
+    expect(created.find((tx) => tx.categoryId === otherIncomeId)).toMatchObject({ amountMinor: 2234, date: '2026-12-05' });
+    expect(snapshot.importRows.map((mark) => mark.decision).sort()).toStrictEqual([
+      'ignored',
+      'imported',
+      'imported',
+      'imported',
+      'matched',
+      'refunded',
+      'refunded',
+    ]);
+
+    const again = classifyRows(report, snapshot.importRows);
+    expect(again.pending).toStrictEqual([]);
+    expect(again.yields).toStrictEqual([]);
+    expect(again.cancelledPairs).toStrictEqual([]);
+    expect(again.processed).toHaveLength(7);
+    await expectRoundTrip(store, name);
+  });
+
+  it('una decisión inválida no guarda nada del lote y dice qué fila', async () => {
+    const { store, name } = await openStore();
+    const error = await batchError(
+      store.importBatch({
+        accountId: mpAccountId,
+        decisions: [
+          { kind: 'create', rows: [qr], categoryId: groceriesId, note: '' },
+          { kind: 'create', rows: [online], categoryId: otherIncomeId, note: '' }, // ingreso para una salida
+        ],
+      }),
+    );
+    expect(error.row.key).toBe(online.key);
+    expect(error.validation.code).toBe('unknown-category');
+    expect(store.getSnapshot().transactions).toStrictEqual([]);
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+    await expectRoundTrip(store, name);
+  });
+
+  it('una cuenta archivada o en otra moneda no sirve, y no se guarda nada', async () => {
+    const { store } = await openStore();
+    await store.archiveAccount(mpAccountId);
+    const error = await batchError(
+      store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'create', rows: [qr], categoryId: groceriesId, note: '' }] }),
+    );
+    expect(error.validation.code).toBe('archived-account');
+    const usd = await store.createAccount({ name: 'Dólares', type: 'bank', currency: 'USD' });
+    const other = await batchError(
+      store.importBatch({ accountId: usd.id, decisions: [{ kind: 'create', rows: [qr], categoryId: groceriesId, note: '' }] }),
+    );
+    expect(other.validation.code).toBe('currency-mismatch');
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+  });
+
+  it('si la transacción del adapter falla, el snapshot no cambia', async () => {
+    const { adapter } = freshDb();
+    const flaky = new FlakyAdapter(adapter);
+    const store = new VaultStore(flaky, key);
+    await store.load();
+    flaky.failTransactions = true;
+    await expect(
+      store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'create', rows: [qr], categoryId: groceriesId, note: '' }] }),
+    ).rejects.toThrow('falla simulada');
+    expect(store.getSnapshot().transactions).toStrictEqual([]);
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+  });
+
+  it('una fila ya procesada o un movimiento ya vinculado dan already-imported', async () => {
+    const { store } = await openStore();
+    const manual = await store.createTransaction({ ...baseInput, date: online.date, amountMinor: online.amountMinor });
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] });
+    const repeated = await batchError(
+      store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] }),
+    );
+    expect(repeated.validation.code).toBe('already-imported');
+
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'match', row: online, transactionId: manual.id }] });
+    const relinked = await batchError(
+      store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'match', row: transfer, transactionId: manual.id }] }),
+    );
+    expect(relinked.validation.code).toBe('already-imported');
+    expect(store.getSnapshot().importRows).toHaveLength(2);
+  });
+
+  it('borrar un movimiento importado libera sus filas: vuelven a pendientes, también las agrupadas', async () => {
+    const { store, name } = await openStore();
+    await store.importBatch({
+      accountId: mpAccountId,
+      decisions: [
+        { kind: 'create', rows: [qr], categoryId: groceriesId, note: '' },
+        { kind: 'create', rows: classified.yields, categoryId: otherIncomeId, note: '' },
+      ],
+    });
+    const [qrTx, yieldTx] = [groceriesId, otherIncomeId].map((categoryId) =>
+      store.getSnapshot().transactions.find((tx) => tx.categoryId === categoryId),
+    );
+    if (qrTx === undefined || yieldTx === undefined) throw new Error('faltan movimientos');
+
+    await store.deleteTransaction(qrTx.id);
+    expect(classifyRows(report, store.getSnapshot().importRows).pending.map((p) => p.row.key)).toContain(qr.key);
+    await store.deleteTransaction(yieldTx.id);
+    expect(classifyRows(report, store.getSnapshot().importRows).yields).toHaveLength(2);
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+    await expectRoundTrip(store, name);
+  });
+
+  it('volver a pendientes: con matched e ignored borra la marca y deja el movimiento; con imported, in-use', async () => {
+    const { store, name } = await openStore();
+    const manual = await store.createTransaction({ ...baseInput, date: online.date, amountMinor: online.amountMinor });
+    await store.importBatch({
+      accountId: mpAccountId,
+      decisions: [
+        { kind: 'match', row: online, transactionId: manual.id },
+        { kind: 'ignore', rows: [transfer] },
+        { kind: 'create', rows: [qr], categoryId: groceriesId, note: '' },
+      ],
+    });
+    const markOf = (decision: string) => {
+      const found = store.getSnapshot().importRows.find((mark) => mark.decision === decision);
+      if (found === undefined) throw new Error(`falta ${decision}`);
+      return found;
+    };
+    await store.unmarkImportRow(markOf('matched').id);
+    await store.unmarkImportRow(markOf('ignored').id);
+    expect(store.getSnapshot().transactions.map((tx) => tx.id)).toContain(manual.id);
+    expect(await codeOf(store.unmarkImportRow(markOf('imported').id))).toBe('in-use');
+    expect(store.getSnapshot().importRows.map((mark) => mark.decision)).toStrictEqual(['imported']);
+    await expectRoundTrip(store, name);
+  });
+
+  it('anular el gasto: el reintegro de una compra importada borra el movimiento y marca las dos filas', async () => {
+    const { store, name } = await openStore();
+    const purchaseText = mpReportText([{ id: '900000000050', amount: '-7000.00', at: '2026-11-29T09:00:00.000-04:00' }]);
+    const purchase = parseMpReport(purchaseText).rows[0];
+    if (purchase === undefined) throw new Error('falta la compra');
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'create', rows: [purchase], categoryId: groceriesId, note: '' }] });
+
+    const refundReport = parseMpReport(
+      mpReportText([{ id: '900000000050', type: 'REFUND', amount: '7000.00', at: '2026-12-08T09:00:00.000-04:00' }]),
+    );
+    const pending = classifyRows(refundReport, store.getSnapshot().importRows).pending[0];
+    if (pending?.refundOf == null) throw new Error('el reintegro tendría que apuntar a la compra');
+    await store.importBatch({
+      accountId: mpAccountId,
+      decisions: [{ kind: 'cancel-purchase', row: pending.row, purchaseMarkId: pending.refundOf.id }],
+    });
+    expect(store.getSnapshot().transactions).toStrictEqual([]);
+    expect(store.getSnapshot().importRows.map((mark) => [mark.decision, mark.transactionId])).toStrictEqual([
+      ['refunded', undefined],
+      ['refunded', undefined],
+    ]);
+    expect(classifyRows(parseMpReport(purchaseText), store.getSnapshot().importRows).processed).toHaveLength(1);
+    await expectRoundTrip(store, name);
+  });
+
+  it('una bóveda v4 (sin importRows) carga, migra a v5 y conserva claves desconocidas', async () => {
+    const { adapter, name } = freshDb();
+    const seeded = new VaultStore(adapter, key);
+    await seeded.load();
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 4, futuro: { x: 1 } });
+
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().importRows).toStrictEqual([]);
+    const after = await readSettings(adapter);
+    expect(after['dataVersion']).toBe(5);
+    expect(after['futuro']).toStrictEqual({ x: 1 });
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] });
+    await expectRoundTrip(store, name);
+  });
+
+  it('invariante: filas importadas guardadas con dataVersion menor que 5 -> CorruptDataError', async () => {
+    const { store, adapter, name } = await openStore();
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] });
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 4 });
+    const other = new VaultStore(reopen(name), key);
+    await expect(other.load()).rejects.toBeInstanceOf(CorruptDataError);
+    expect((await readSettings(adapter))['dataVersion']).toBe(4);
+  });
+
+  it('en la base cruda no aparecen el SOURCE_ID ni la clave de una fila', async () => {
+    const { store, name } = await openStore();
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] });
+    const raw = new Dexie(name);
+    await raw.open();
+    try {
+      const rows = await raw.table<Record<string, unknown>>('records').toArray();
+      const json = JSON.stringify(rows);
+      for (const secret of ['900000000001', 'SETTLEMENT', 'mercadopago', 'ignored']) {
+        expect(json).not.toContain(secret);
+      }
+      expect(rows.some((row) => row['store'] === 'importRows')).toBe(true);
+    } finally {
+      raw.close();
     }
   });
 });

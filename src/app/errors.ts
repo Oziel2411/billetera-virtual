@@ -1,3 +1,5 @@
+import type { MpRow, ValidationError } from '../domain';
+
 export class InstallGuardError extends Error {
   override readonly name = 'InstallGuardError';
 
@@ -66,5 +68,21 @@ export class UnsupportedDataVersionError extends Error {
 
   constructor() {
     super('Los datos son de una versión más nueva de la app.');
+  }
+}
+
+/**
+ * Una decisión del lote de importación no pasó la validación (docs/PLAN-F9.md §4). No se guardó nada
+ * del lote. Lleva la fila, para que la pantalla diga cuál ("la de las 23:30 del sáb 6 dic").
+ */
+export class ImportBatchError extends Error {
+  override readonly name = 'ImportBatchError';
+  readonly validation: ValidationError;
+  readonly row: MpRow;
+
+  constructor(validation: ValidationError, row: MpRow) {
+    super('Una fila del lote no es válida.', { cause: validation });
+    this.validation = validation;
+    this.row = row;
   }
 }

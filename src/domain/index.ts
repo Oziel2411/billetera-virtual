@@ -32,6 +32,7 @@ export {
   dateIn,
   formatDayLabel,
   formatMonthLabel,
+  instantToLocal,
   isLocalDate,
   isYearMonth,
   lastDayOfMonth,
@@ -40,7 +41,13 @@ export {
   shiftMonth,
   todayIn,
 } from './dates';
-export type { LocalDate, YearMonth } from './dates';
+export type { LocalDate, LocalInstant, YearMonth } from './dates';
+export { ImportFormatError, MAX_MP_REPORT_BYTES, MP_REPORT_HEADER, parseMpReport } from './mp-report';
+export type { ImportFormatReason, MpDirection, MpReport, MpRow } from './mp-report';
+export { IMPORT_DECISIONS, IMPORT_PROVIDERS, isLinked, keyParts, parseImportRow } from './import-row';
+export type { ImportDecision, ImportProvider, ImportRow } from './import-row';
+export { classifyRows, linkedTransactionIds, looksLikeYield, matchCandidates } from './reconcile';
+export type { ClassifiedRows, PendingRow, ProcessedRow } from './reconcile';
 export { CurrencyMismatchError, ValidationError } from './errors';
 export type { ValidationCode } from './errors';
 export { CURRENCIES, MAX_AMOUNT_MINOR, add, isCurrency, money, subtract, totalsByCurrency } from './money';

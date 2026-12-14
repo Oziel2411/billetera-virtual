@@ -4,6 +4,7 @@ export {
   CorruptDataError,
   FaceIdMismatchError,
   FaceIdSetupInterruptedError,
+  ImportBatchError,
   InstallGuardError,
   InvalidVaultError,
   NoVaultError,
@@ -15,7 +16,16 @@ export { PasskeyUnsupportedError, PrfUnavailableError, isPasskeyCancel } from '.
 export { passkeysSupported } from './passkey';
 export type { FaceIdStep } from './session';
 export { DATA_VERSION, VaultStore } from './vault-store';
-export type { VaultExport, VaultSettings, VaultSnapshot } from './vault-store';
+export type {
+  ImportBatchInput,
+  ImportBatchResult,
+  ImportDecisionInput,
+  VaultExport,
+  VaultSettings,
+  VaultSnapshot,
+} from './vault-store';
+export { readMpReport } from './import';
+export type { ReportSource } from './import';
 export { backupReminder } from './backup';
 export type { BackupCounts, BackupSummary, DeviceState, PreparedBackup, StagedSummary } from './backup';
 export {

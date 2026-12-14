@@ -9,7 +9,10 @@ import type {
   CardPayment,
   Category,
   CategoryInput,
+  ImportDecision,
+  ImportRow,
   LocalDate,
+  MpRow,
   PaymentInput,
   Transaction,
   TransactionInput,
@@ -17,10 +20,55 @@ import type {
 } from '../domain';
 import { EncryptedRepo, IntegrityError, newId } from '../storage';
 import type { StorageAdapter, WriteOp } from '../storage';
-import { CorruptDataError, UnsupportedDataVersionError } from './errors';
+import { CorruptDataError, ImportBatchError, UnsupportedDataVersionError } from './errors';
 
-/** 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c). */
-export const DATA_VERSION = 4;
+/**
+ * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
+ * 5: filas importadas de Mercado Pago, `importRows` (F9).
+ */
+export const DATA_VERSION = 5;
+
+/** Una decisión sobre filas de un reporte (docs/PLAN-F9.md §3 y §4). */
+export type ImportDecisionInput =
+  /** Un movimiento nuevo. Con varias filas (rendimientos agrupados), suma los montos y toma la última fecha. */
+  | { readonly kind: 'create'; readonly rows: readonly MpRow[]; readonly categoryId: string; readonly note: string }
+  /** "Ya lo cargué": la fila es este movimiento cargado a mano. */
+  | { readonly kind: 'match'; readonly row: MpRow; readonly transactionId: string }
+  /** No se crea nada (transferencias propias, rendimientos que no querés registrar). */
+  | { readonly kind: 'ignore'; readonly rows: readonly MpRow[] }
+  /** Una compra y su reintegro del mismo archivo. */
+  | { readonly kind: 'refunded'; readonly rows: readonly MpRow[] }
+  /** "Anular el gasto": el reintegro borra el movimiento de una compra importada antes. */
+  | { readonly kind: 'cancel-purchase'; readonly row: MpRow; readonly purchaseMarkId: string };
+
+export interface ImportBatchInput {
+  /** La cuenta de los movimientos nuevos. Tiene que estar en ARS. */
+  readonly accountId: string;
+  readonly decisions: readonly ImportDecisionInput[];
+}
+
+export interface ImportBatchResult {
+  /** Filas marcadas. */
+  readonly rows: number;
+  /** Movimientos creados. */
+  readonly created: number;
+}
+
+function rowsOfDecision(decision: ImportDecisionInput): readonly MpRow[] {
+  switch (decision.kind) {
+    case 'create':
+    case 'ignore':
+    case 'refunded':
+      return decision.rows;
+    case 'match':
+    case 'cancel-purchase':
+      return [decision.row];
+    default: {
+      const _exhaustive: never = decision;
+      return _exhaustive;
+    }
+  }
+}
 
 export interface VaultSnapshot {
   readonly accounts: readonly Account[];
@@ -28,6 +76,8 @@ export interface VaultSnapshot {
   readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
   readonly cardPayments: readonly CardPayment[];
+  /** Filas de reportes ya procesadas (F9). El nombre es el de la colección: lo exige el backup. */
+  readonly importRows: readonly ImportRow[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
 }
@@ -48,6 +98,7 @@ export interface VaultExport {
   readonly cards: readonly Card[];
   readonly transactions: readonly Transaction[];
   readonly cardPayments: readonly CardPayment[];
+  readonly importRows: readonly ImportRow[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
@@ -72,6 +123,7 @@ const EMPTY: VaultSnapshot = {
   cards: [],
   transactions: [],
   cardPayments: [],
+  importRows: [],
   lastBackupOn: null,
 };
 
@@ -114,6 +166,7 @@ export class VaultStore {
   private readonly cards: EncryptedRepo<Card>;
   private readonly transactions: EncryptedRepo<Transaction>;
   private readonly cardPayments: EncryptedRepo<CardPayment>;
+  private readonly importRows: EncryptedRepo<ImportRow>;
   private readonly settings: EncryptedRepo<VaultSettings>;
 
   constructor(
@@ -125,6 +178,7 @@ export class VaultStore {
     this.cards = new EncryptedRepo(adapter, key, 'cards', domain.parseCard);
     this.transactions = new EncryptedRepo(adapter, key, 'transactions', domain.parseTransaction);
     this.cardPayments = new EncryptedRepo(adapter, key, 'cardPayments', domain.parsePayment);
+    this.importRows = new EncryptedRepo(adapter, key, 'importRows', domain.parseImportRow);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -159,6 +213,9 @@ export class VaultStore {
     const cardPayments = await this.loadAll('cardPayments', this.cardPayments);
     // Invariante: no hay pagos de resumen en una bóveda anterior a la versión 4 (F4c).
     if (settings.dataVersion < 4 && cardPayments.length > 0) throw new CorruptDataError('cardPayments');
+    const importRows = await this.loadAll('importRows', this.importRows);
+    // Invariante: no hay filas importadas en una bóveda anterior a la versión 5 (F9).
+    if (settings.dataVersion < 5 && importRows.length > 0) throw new CorruptDataError('importRows');
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -177,6 +234,7 @@ export class VaultStore {
       cards,
       transactions,
       cardPayments,
+      importRows,
       lastBackupOn: settings.lastBackupOn ?? null,
     };
     this.emit();
@@ -191,8 +249,8 @@ export class VaultStore {
     return this.enqueue(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions, cardPayments } = this.snapshot;
-      return Promise.resolve({ settings, accounts, categories, cards, transactions, cardPayments });
+      const { accounts, categories, cards, transactions, cardPayments, importRows } = this.snapshot;
+      return Promise.resolve({ settings, accounts, categories, cards, transactions, cardPayments, importRows });
     });
   }
 
@@ -432,12 +490,170 @@ export class VaultStore {
     });
   }
 
+  /**
+   * Borra el movimiento y, en la misma transacción, las marcas de filas importadas vinculadas a él:
+   * esas filas vuelven a pendientes la próxima vez que se abra el reporte (docs/PLAN-F9.md, decisión 6).
+   */
   deleteTransaction(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.transactions, id);
-      await this.commit([this.transactions.prepareDelete(id)], (s) => ({
+      const marks = this.snapshot.importRows.filter((mark) => domain.isLinked(mark) && mark.transactionId === id);
+      const markIds = new Set(marks.map((mark) => mark.id));
+      const ops = [this.transactions.prepareDelete(id), ...marks.map((mark) => this.importRows.prepareDelete(mark.id))];
+      await this.commit(ops, (s) => ({
         ...s,
         transactions: removeById(s.transactions, id),
+        importRows: s.importRows.filter((mark) => !markIds.has(mark.id)),
+      }));
+    });
+  }
+
+  /**
+   * Guarda un lote de decisiones sobre filas de un reporte, todo o nada (docs/PLAN-F9.md §4). Valida
+   * cada decisión contra el snapshot actual; si una falla, lanza `ImportBatchError` con su fila y no
+   * escribe nada.
+   */
+  importBatch(input: ImportBatchInput): Promise<ImportBatchResult> {
+    return this.enqueue(async () => {
+      const s = this.snapshot;
+      const usedKeys = new Set(s.importRows.map((mark) => mark.key));
+      const linked = domain.linkedTransactionIds(s.importRows);
+      const newTransactions: Transaction[] = [];
+      const deletedTransactionIds = new Set<string>();
+      const newMarks: ImportRow[] = [];
+      const replacedMarks = new Map<string, ImportRow>();
+      let rowCount = 0;
+
+      const claim = (row: MpRow): void => {
+        if (usedKeys.has(row.key)) throw new domain.ValidationError('already-imported');
+        usedKeys.add(row.key);
+        rowCount++;
+      };
+      const mark = (row: MpRow, decision: ImportDecision, transactionId?: string): void => {
+        const base = { id: newId(), provider: 'mercadopago' as const, key: row.key, decision };
+        newMarks.push(transactionId === undefined ? base : { ...base, transactionId });
+      };
+
+      for (const decision of input.decisions) {
+        const rows = rowsOfDecision(decision);
+        const first = rows[0];
+        if (first === undefined) continue;
+        try {
+          switch (decision.kind) {
+            case 'create': {
+              const direction = first.direction;
+              if (rows.some((row) => row.direction !== direction)) throw new domain.ValidationError('invalid-amount');
+              const category = s.categories.find((item) => item.id === decision.categoryId);
+              const expectedKind = direction === 'out' ? 'expense' : 'income';
+              if (category === undefined || category.kind !== expectedKind) {
+                throw new domain.ValidationError('unknown-category');
+              }
+              let amountMinor = 0;
+              let date = first.date;
+              for (const row of rows) {
+                amountMinor += row.amountMinor;
+                if (domain.compareDates(row.date, date) > 0) date = row.date;
+              }
+              const txInput: TransactionInput = {
+                date,
+                amountMinor,
+                currency: 'ARS',
+                categoryId: decision.categoryId,
+                source: { kind: 'account', accountId: input.accountId },
+                note: decision.note,
+              };
+              const tx = domain.createTransaction(newId(), txInput, s);
+              for (const row of rows) claim(row);
+              newTransactions.push(tx);
+              for (const row of rows) mark(row, 'imported', tx.id);
+              break;
+            }
+            case 'match': {
+              claim(decision.row);
+              const tx = s.transactions.find((item) => item.id === decision.transactionId);
+              if (tx === undefined) throw new domain.ValidationError('not-found');
+              if (linked.has(tx.id)) throw new domain.ValidationError('already-imported');
+              linked.add(tx.id);
+              mark(decision.row, 'matched', tx.id);
+              break;
+            }
+            case 'ignore':
+            case 'refunded': {
+              for (const row of rows) {
+                claim(row);
+                mark(row, decision.kind === 'ignore' ? 'ignored' : 'refunded');
+              }
+              break;
+            }
+            case 'cancel-purchase': {
+              claim(decision.row);
+              const purchase = s.importRows.find((item) => item.id === decision.purchaseMarkId);
+              if (purchase === undefined || purchase.decision !== 'imported' || !domain.isLinked(purchase)) {
+                throw new domain.ValidationError('not-found');
+              }
+              const txId = purchase.transactionId;
+              if (deletedTransactionIds.has(txId)) throw new domain.ValidationError('already-imported');
+              if (!s.transactions.some((item) => item.id === txId)) throw new domain.ValidationError('not-found');
+              deletedTransactionIds.add(txId);
+              // Las marcas de ese movimiento pasan a "anulada": sin movimiento, y no vuelven a pendientes.
+              for (const linkedMark of s.importRows) {
+                if (!domain.isLinked(linkedMark) || linkedMark.transactionId !== txId) continue;
+                // Sin `transactionId` y conservando las claves desconocidas, como `clearBackupMark`.
+                const rest = Object.fromEntries(
+                  Object.entries(linkedMark).filter(([name]) => name !== 'transactionId'),
+                ) as Omit<ImportRow, 'transactionId'>;
+                replacedMarks.set(linkedMark.id, { ...rest, decision: 'refunded' });
+              }
+              mark(decision.row, 'refunded');
+              break;
+            }
+            default: {
+              const _exhaustive: never = decision;
+              return _exhaustive;
+            }
+          }
+        } catch (error) {
+          if (error instanceof domain.ValidationError) throw new ImportBatchError(error, first);
+          throw error;
+        }
+      }
+
+      const ops: WriteOp[] = [
+        ...(await Promise.all(newTransactions.map((tx) => this.transactions.preparePut(tx)))),
+        ...[...deletedTransactionIds].map((txId) => this.transactions.prepareDelete(txId)),
+        ...(await Promise.all([...replacedMarks.values(), ...newMarks].map((item) => this.importRows.preparePut(item)))),
+      ];
+      if (ops.length > 0) {
+        await this.commit(ops, (current) => ({
+          ...current,
+          transactions: [
+            ...current.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
+            ...newTransactions,
+          ],
+          importRows: [
+            ...current.importRows.map((item) => replacedMarks.get(item.id) ?? item),
+            ...newMarks,
+          ],
+        }));
+      }
+      return { rows: rowCount, created: newTransactions.length };
+    });
+  }
+
+  /**
+   * "Volver a pendientes": borra la marca de una fila resuelta con "Ya lo cargué" o "Ignorar". El
+   * movimiento cargado a mano queda. Una fila importada o anulada da `in-use`: para esas se borra el
+   * movimiento (docs/PLAN-F9.md §3).
+   */
+  unmarkImportRow(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      const current = findOrThrow(this.snapshot.importRows, id);
+      if (current.decision !== 'matched' && current.decision !== 'ignored') {
+        throw new domain.ValidationError('in-use');
+      }
+      await this.commit([this.importRows.prepareDelete(id)], (s) => ({
+        ...s,
+        importRows: removeById(s.importRows, id),
       }));
     });
   }

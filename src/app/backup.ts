@@ -99,6 +99,8 @@ function collectionOf(data: VaultExport, name: BackupCollection): readonly unkno
       return data.transactions;
     case 'cardPayments':
       return data.cardPayments;
+    case 'importRows':
+      return data.importRows;
     default: {
       const _exhaustive: never = name;
       return _exhaustive;

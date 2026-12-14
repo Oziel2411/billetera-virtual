@@ -2,6 +2,7 @@ import {
   CorruptDataError,
   FaceIdMismatchError,
   FaceIdSetupInterruptedError,
+  ImportBatchError,
   InstallGuardError,
   PasskeyUnsupportedError,
   PrfUnavailableError,
@@ -21,11 +22,13 @@ import { DecryptionError, MIN_PASSPHRASE_CODEPOINTS, WeakPassphraseError } from 
 import {
   AmountParseError,
   CurrencyMismatchError,
+  ImportFormatError,
+  formatDayLabel,
   InvalidDateError,
   InvalidEntityError,
   ValidationError,
 } from '../domain';
-import type { AmountParseReason, ValidationCode } from '../domain';
+import type { AmountParseReason, ImportFormatReason, ValidationCode } from '../domain';
 import type { DraftError } from '../app';
 import { IntegrityError, VaultChangedError, VaultExistsError } from '../storage';
 
@@ -54,6 +57,7 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'note-too-long': 'La nota es demasiado larga.',
   'invalid-payment': 'Revisá el pago: montos y cotización mayores a 0.',
   'statement-paid': 'Ese resumen tiene pagos: borralos antes de cambiar las fechas.',
+  'already-imported': 'Eso ya se importó o ya está vinculado. Volvé a abrir el archivo.',
   'in-use': 'Está en uso: archivalo en lugar de borrarlo.',
   'not-found': 'No se encontró el elemento.',
 };
@@ -264,6 +268,8 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
       return VALIDATION_MESSAGES['invalid-payment'];
     case 'statement-paid':
       return VALIDATION_MESSAGES['statement-paid'];
+    case 'already-imported':
+      return VALIDATION_MESSAGES['already-imported'];
     case 'not-found':
       return 'Ese movimiento ya no existe.';
     case 'name-required':
@@ -310,4 +316,40 @@ export function cardErrorMessage(error: unknown): string {
 export function paymentErrorMessage(error: unknown): string {
   if (error instanceof ValidationError && error.code === 'not-found') return 'Ese pago ya no existe.';
   return cardErrorMessage(error);
+}
+
+const IMPORT_FORMAT_MESSAGES: Record<ImportFormatReason, string> = {
+  'too-large': 'El archivo es demasiado grande para ser un reporte de Mercado Pago.',
+  'not-mp-report':
+    'Ese archivo no es el reporte de dinero en cuenta de Mercado Pago, o cambió su formato. No se importó nada.',
+  'bad-line': 'El reporte tiene una línea con un formato inesperado. No se importó nada.',
+  'duplicate-row': 'El reporte tiene una fila repetida. No se importó nada.',
+};
+
+/** Errores al abrir un reporte. Lleva el número de línea, nunca su contenido. */
+export function importFileErrorMessage(error: unknown): string {
+  if (error instanceof ImportFormatError) {
+    const base = IMPORT_FORMAT_MESSAGES[error.reason];
+    return error.line === null ? base : `${base} (línea ${String(error.line)})`;
+  }
+  return 'No se pudo leer el archivo. Probá de nuevo.';
+}
+
+/** Errores al guardar un lote de la importación: dice qué fila, por su día y su hora. */
+export function importBatchErrorMessage(error: unknown): string {
+  if (error instanceof ImportBatchError) {
+    const where = `La fila de las ${error.row.time} del ${formatDayLabel(error.row.date)}`;
+    return `${where}: ${validationMessage(error.validation.code, 'save')} No se guardó nada.`;
+  }
+  if (error instanceof ValidationError) return `${validationMessage(error.code, 'save')} No se guardó nada.`;
+  return 'No se pudo guardar. No se guardó nada: probá de nuevo.';
+}
+
+/** "Volver a pendientes". */
+export function unmarkErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError && error.code === 'in-use') {
+    return 'Esa fila creó un movimiento: para volver a importarla, borrá el movimiento desde el Historial.';
+  }
+  if (error instanceof ValidationError && error.code === 'not-found') return 'Esa fila ya no estaba marcada.';
+  return 'No se pudo cambiar. Probá de nuevo.';
 }

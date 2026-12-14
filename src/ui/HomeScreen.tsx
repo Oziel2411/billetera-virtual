@@ -4,6 +4,7 @@ import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
 import { CardsScreen } from './CardsScreen';
 import { HistoryScreen } from './HistoryScreen';
+import { ImportScreen } from './ImportScreen';
 import { Icon } from './icons';
 import type { IconName } from './icons';
 import { QuickEntry } from './QuickEntry';
@@ -11,15 +12,16 @@ import { SettingsScreen } from './SettingsScreen';
 import { SummaryScreen } from './SummaryScreen';
 import { resetViewport } from './viewport';
 
-type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'settings';
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings';
 
+/** Las pestañas del menú. Ajustes no es una: va arriba, al lado de Bloquear (docs/PLAN-F9.md, decisión 8). */
 const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
   { id: 'entry', label: 'Cargar', icon: 'plus' },
   { id: 'history', label: 'Historial', icon: 'list' },
   { id: 'summary', label: 'Resumen', icon: 'chart-pie' },
   { id: 'cards', label: 'Tarjetas', icon: 'credit-card' },
   { id: 'backup', label: 'Backup', icon: 'archive' },
-  { id: 'settings', label: 'Ajustes', icon: 'settings' },
+  { id: 'import', label: 'Importar', icon: 'import' },
 ];
 
 /** El armazón de la app desbloqueada: encabezado con el menú arriba y el módulo activo. */
@@ -46,10 +48,25 @@ export function HomeScreen() {
       <header className="app-header">
         <div className="app-bar">
           <p className="app-name">Billetera</p>
-          <button type="button" className="secondary" onClick={lock}>
-            <Icon name="lock" />
-            Bloquear
-          </button>
+          <div className="app-bar-actions">
+            {!staged && (
+              <button
+                type="button"
+                className="secondary icon-button"
+                aria-current={module === 'settings' ? 'page' : undefined}
+                onClick={() => {
+                  go('settings');
+                }}
+              >
+                <Icon name="settings" />
+                <span className="visually-hidden">Ajustes</span>
+              </button>
+            )}
+            <button type="button" className="secondary" onClick={lock}>
+              <Icon name="lock" />
+              Bloquear
+            </button>
+          </div>
         </div>
         {/* Con un backup abierto para restaurar no hay menú: se sale con Cancelar, que lo descarta. */}
         {!staged && (
@@ -104,6 +121,8 @@ export function HomeScreen() {
       {module === 'summary' && <SummaryScreen snapshot={snapshot} />}
       {module === 'cards' && <CardsScreen snapshot={snapshot} store={store} />}
       {module === 'backup' && <BackupScreen snapshot={snapshot} />}
+      {/* Como Cargar, queda montada y oculta: lo que estabas resolviendo no se pierde al mirar otra pestaña. */}
+      <ImportScreen snapshot={snapshot} store={store} hidden={module !== 'import'} />
       {module === 'settings' && <SettingsScreen />}
     </>
   );

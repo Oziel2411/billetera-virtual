@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FaceIdMismatchError,
   FaceIdSetupInterruptedError,
+  ImportBatchError,
   InstallGuardError,
   InvalidVaultError,
   PrfUnavailableError,
@@ -17,7 +18,8 @@ import {
   UnsupportedBackupFormatError,
 } from '../backup';
 import { WeakPassphraseError } from '../crypto';
-import { ValidationError } from '../domain';
+import { ImportFormatError, ValidationError, parseMpReport } from '../domain';
+import { mpReportText } from '../domain/mp-report.fixture';
 import type { AmountParseReason, ValidationCode } from '../domain';
 import { VaultChangedError, VaultExistsError } from '../storage';
 import {
@@ -27,10 +29,13 @@ import {
   exportErrorMessage,
   faceIdSetupErrorMessage,
   faceIdUnlockErrorMessage,
+  importBatchErrorMessage,
+  importFileErrorMessage,
   passphraseChangeErrorMessage,
   paymentErrorMessage,
   transactionErrorMessage,
   unlockErrorMessage,
+  unmarkErrorMessage,
 } from './error-messages';
 
 const GENERIC = 'No se pudo guardar. Probá de nuevo.';
@@ -66,6 +71,7 @@ const CODES: readonly ValidationCode[] = [
   'note-too-long',
   'invalid-payment',
   'statement-paid',
+  'already-imported',
   'in-use',
   'not-found',
 ];
@@ -228,5 +234,37 @@ describe('R2d: Face ID', () => {
     expect(faceIdSetupErrorMessage(new Error('falló con 123456'))).toBe(
       'No se pudo cambiar Face ID. Todo sigue como antes.',
     );
+  });
+});
+
+describe('F9: importar de Mercado Pago', () => {
+  const row = parseMpReport(
+    mpReportText([{ id: '900000000060', amount: '-1234.00', at: '2026-12-06T23:30:00.000-04:00' }]),
+  ).rows[0];
+
+  it('cada motivo de formato tiene su mensaje, con la línea y sin el contenido', () => {
+    const seen = new Set<string>();
+    for (const reason of ['too-large', 'not-mp-report', 'bad-line', 'duplicate-row'] as const) {
+      const message = importFileErrorMessage(new ImportFormatError(reason, reason === 'bad-line' ? 12 : null));
+      expect(message).not.toBe('No se pudo leer el archivo. Probá de nuevo.');
+      seen.add(message);
+    }
+    expect(seen.size).toBe(4);
+    expect(importFileErrorMessage(new ImportFormatError('bad-line', 12))).toContain('línea 12');
+    expect(importFileErrorMessage(new Error('falló con 900000000060'))).toBe('No se pudo leer el archivo. Probá de nuevo.');
+  });
+
+  it('un error del lote dice qué fila (día y hora) y que no se guardó nada', () => {
+    if (row === undefined) throw new Error('falta la fila');
+    const message = importBatchErrorMessage(new ImportBatchError(new ValidationError('archived-category'), row));
+    expect(message).toBe('La fila de las 00:30 del lun 7 dic: Esa categoría está archivada. No se guardó nada.');
+    expect(importBatchErrorMessage(new ValidationError('already-imported'))).toContain('ya se importó');
+    expect(importBatchErrorMessage(new Error('1234'))).not.toContain('1234');
+  });
+
+  it('volver a pendientes: in-use explica cómo deshacer una fila importada', () => {
+    expect(unmarkErrorMessage(new ValidationError('in-use'))).toContain('borrá el movimiento');
+    expect(unmarkErrorMessage(new ValidationError('not-found'))).toBe('Esa fila ya no estaba marcada.');
+    expect(unmarkErrorMessage(new Error('x'))).toBe('No se pudo cambiar. Probá de nuevo.');
   });
 });
