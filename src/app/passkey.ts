@@ -23,8 +23,12 @@ export function newPrfSalt(): Bytes {
   return random(PRF_SALT_BYTES);
 }
 
-/** Crea la passkey de plataforma "Billetera" con PRF. Devuelve su id. */
-export async function createPasskey(): Promise<Bytes> {
+/**
+ * Crea la passkey de plataforma "Billetera" con PRF. Devuelve su id. Pide la PRF con `prfSalt`, igual
+ * que la prueba que dio OK en el iPhone; si iOS devuelve una salida acá, se descarta: la clave sale
+ * siempre de la lectura del paso 2.
+ */
+export async function createPasskey(prfSalt: Bytes): Promise<Bytes> {
   if (!passkeysSupported()) throw new PasskeyUnsupportedError();
   const credential = await navigator.credentials.create({
     publicKey: {
@@ -43,12 +47,15 @@ export async function createPasskey(): Promise<Bytes> {
       },
       attestation: 'none',
       timeout: TIMEOUT_MS,
-      extensions: { prf: {} },
+      extensions: { prf: { eval: { first: prfSalt } } },
     },
   });
   if (!(credential instanceof PublicKeyCredential)) throw new PrfUnavailableError();
+  const prf = credential.getClientExtensionResults().prf;
+  const early = prf?.results?.first;
+  if (early !== undefined) toBytes(early).fill(0);
   // `enabled: false` dice que no hay PRF; si no lo informa, lo dirá la lectura.
-  if (credential.getClientExtensionResults().prf?.enabled === false) throw new PrfUnavailableError();
+  if (prf?.enabled === false) throw new PrfUnavailableError();
   return new Uint8Array(credential.rawId.slice(0));
 }
 

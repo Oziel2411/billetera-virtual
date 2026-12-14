@@ -92,7 +92,11 @@ type VaultMeta = VaultMetaV1 | VaultMetaV2;
 | `swapVault` / `updateMeta` | La meta cambió | `VaultChangedError` (nuevo) | "La bóveda cambió en otra pestaña. Volvé a desbloquear." |
 | Importar un backup v2: desenvolver | GCM no autentica | `WrongPassphraseError` | Igual que hoy |
 | Importar un backup v2: verificador o payload | No coincide | `CorruptBackupError` | Igual que hoy |
-| Desenvolver la copia de Face ID | GCM no autentica | `FaceIdMismatchError` (nuevo) | "Face ID no abrió la bóveda. Entrá con la frase y volvé a activarlo." |
+| Desenvolver la copia de Face ID, u otra passkey | GCM no autentica, o el `credentialId` no coincide | `FaceIdMismatchError` (nuevo) | "Face ID no abrió la bóveda. Entrá con la frase y volvé a activarlo en Ajustes." |
+| Face ID: cancelar o vencer el tiempo | `NotAllowedError` / `AbortError` | (de WebAuthn) | "Cancelaste Face ID o se venció el tiempo…" |
+| Face ID sin salida PRF | iOS no devolvió `prf.results` | `PrfUnavailableError` (nuevo) | Al entrar: "Face ID no devolvió la clave. Entrá con la frase." |
+| Navegador sin WebAuthn | — | `PasskeyUnsupportedError` (nuevo) | Ajustes no ofrece Face ID |
+| Activación cortada | Bloqueo, cancelar o un paso fuera de orden | `FaceIdSetupInterruptedError` (nuevo) | "Se cortó la activación… Empezá de nuevo." |
 
 ### 2.5 Backup formato 2
 ```ts
@@ -132,7 +136,8 @@ Son tres toques, en este orden, para que nada se interponga entre cada toque y F
 1. **"Crear passkey"**:
    - se crea una passkey de plataforma, con `residentKey: 'required'`, `userVerification: 'required'` y `prf`;
    - el nombre es "Billetera" y el `user.id` es aleatorio;
-   - se guarda en memoria el `credentialId` y una `prfSalt` nueva (T11).
+   - la `prfSalt` nueva (T11) se genera antes y va en `prf.eval`, igual que en la prueba que dio OK; si iOS devuelve una salida al crear, se descarta;
+   - se guardan en memoria el `credentialId` y la `prfSalt`.
 2. **"Confirmar con Face ID"**:
    - se hace una lectura con `allowCredentials` en esa passkey y `prf.eval.first = prfSalt`;
    - de la salida sale la KEK de Face ID (T10), no extraíble, que se guarda en un ref hasta el paso 3;
@@ -162,7 +167,7 @@ Si en el medio se bloquea la app o se cancela, se descarta todo lo que había en
 
 ### 3.4 Limpieza
 - Se borran `test-prf.html`, `src/prf-test/`, la entrada del build en `vite.config.ts` y el enlace "Probar Face ID (prueba)" de `UnlockScreen`.
-- El código de WebAuthn va en un módulo fino, `src/app/passkey.ts`, que el navegador necesita y node no. La lógica pura (`describeError`, `toBytes`) pasa de `prf-test/diagnostics.ts` a `src/app/passkey-errors.ts`, con sus tests.
+- El código de WebAuthn va en un módulo fino, `src/app/passkey.ts`, que el navegador necesita y node no. La lógica pura (`isPasskeyCancel`, `toBytes` y los errores) va en `src/app/passkey-errors.ts`, con sus tests.
 
 ---
 
@@ -246,7 +251,7 @@ Si en el medio se bloquea la app o se cancela, se descarta todo lo que había en
    2. Bloqueá y entrá con Face ID **desde el ícono**.
    3. Cancelá Face ID una vez y entrá con la frase.
    4. Desactivalo y fijate que el botón desaparezca.
-   5. Borrá las passkeys de prueba en Contraseñas.
+   5. Borrá en Contraseñas las passkeys de prueba ("Billetera · prueba Face ID") y las "Billetera" que hayan quedado de activaciones canceladas: cada activación crea una nueva, y la app no las puede borrar.
 
 ---
 

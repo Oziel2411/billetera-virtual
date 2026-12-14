@@ -188,23 +188,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    // Una función y no un `let`: se lee después de un `await`.
+    const effect = { cancelled: false };
+    const isCancelled = () => effect.cancelled;
     adapter
       .getMeta()
-      .then((meta) => {
-        if (cancelled) return;
+      .then(async (meta) => {
+        if (isCancelled()) return;
         if (meta !== undefined) {
-          void refreshFaceId();
+          // Antes de mostrar el panel: "Entrar con Face ID" no aparece de golpe después.
+          await refreshFaceId();
+          if (isCancelled()) return;
           setStatus('locked');
         } else {
           setStatus(canCreateVault(currentInstallContext()) ? 'setup' : 'install-required');
         }
       })
       .catch(() => {
-        if (!cancelled) setStatus('storage-unavailable');
+        if (!isCancelled()) setStatus('storage-unavailable');
       });
     return () => {
-      cancelled = true;
+      effect.cancelled = true;
     };
   }, [adapter, refreshFaceId]);
 
@@ -367,9 +371,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const faceIdCreate = useCallback(async (): Promise<void> => {
     const epoch = lockEpochRef.current;
-    const credentialId = await createPasskey();
+    const prfSalt = newPrfSalt();
+    const credentialId = await createPasskey(prfSalt);
     if (epoch !== lockEpochRef.current || storeRef.current === null) throw new FaceIdSetupInterruptedError();
-    enrollmentRef.current = { epoch, credentialId, prfSalt: newPrfSalt(), kek: null };
+    enrollmentRef.current = { epoch, credentialId, prfSalt, kek: null };
     setFaceIdStep('created');
   }, []);
 

@@ -278,6 +278,7 @@ function FaceIdSettings() {
               onClick={() => {
                 action.setError(null);
                 faceIdCancel();
+                setNotice('Activación cancelada. La passkey «Billetera» que se creó quedó en el iPhone: podés borrarla en la app Contraseñas.');
               }}
             >
               Cancelar la activación
