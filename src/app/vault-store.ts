@@ -593,7 +593,10 @@ export class VaultStore {
               }
               const txId = purchase.transactionId;
               if (deletedTransactionIds.has(txId)) throw new domain.ValidationError('already-imported');
-              if (!s.transactions.some((item) => item.id === txId)) throw new domain.ValidationError('not-found');
+              const purchaseTx = s.transactions.find((item) => item.id === txId);
+              if (purchaseTx === undefined) throw new domain.ValidationError('not-found');
+              // Solo un reintegro total anula: con otro monto (parcial, o la compra editada) se carga como ingreso.
+              if (purchaseTx.amountMinor !== decision.row.amountMinor) throw new domain.ValidationError('invalid-amount');
               deletedTransactionIds.add(txId);
               // Las marcas de ese movimiento pasan a "anulada": sin movimiento, y no vuelven a pendientes.
               for (const linkedMark of s.importRows) {

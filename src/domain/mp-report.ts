@@ -69,9 +69,10 @@ export interface MpReport {
 }
 
 const SOURCE_ID_RE = /^[0-9]{1,24}$/;
-const TYPE_RE = /^[A-Z_]{1,40}$/;
-const PAYMENT_METHOD_RE = /^[a-z_]{0,40}$/;
-const SUB_UNIT_RE = /^[\p{L}\p{N} ._-]{0,60}$/u;
+/** Va en la clave (separada por `|`): no puede ser vacío ni tener `|`. Un valor nuevo se acepta. */
+const TYPE_RE = /^[^|]{1,40}$/;
+/** Las pistas solo se muestran (React escapa el texto): alcanza con un tope de largo. */
+const MAX_HINT_LENGTH = 80;
 const AMOUNT_RE = /^(-?)([0-9]{1,13})\.([0-9]{2})$/;
 
 /** Columnas por nombre: el encabezado ya se verificó, así que el índice es fijo. */
@@ -125,8 +126,8 @@ export function parseMpReport(text: string): MpReport {
     if (
       !SOURCE_ID_RE.test(sourceId) ||
       !TYPE_RE.test(type) ||
-      !PAYMENT_METHOD_RE.test(paymentMethod) ||
-      !SUB_UNIT_RE.test(subUnit)
+      paymentMethod.length > MAX_HINT_LENGTH ||
+      subUnit.length > MAX_HINT_LENGTH
     ) {
       bad();
     }

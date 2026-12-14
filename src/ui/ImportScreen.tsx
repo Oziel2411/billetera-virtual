@@ -121,9 +121,13 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   }
 
   const pendingKeys = new Set(pending.map((item) => item.row.key));
+  // Los pares anulados se marcan solos, pero hay que guardarlos: si no, un reporte posterior con una sola
+  // mitad la ofrecería como un gasto o un ingreso suelto.
+  const pairCount = classified?.cancelledPairs.length ?? 0;
   const chosenCount =
     [...choices.keys()].filter((key) => pendingKeys.has(key)).length +
-    (yields.length > 0 && (yieldChoice === 'register' || yieldChoice === 'ignore') ? 1 : 0);
+    (yields.length > 0 && (yieldChoice === 'register' || yieldChoice === 'ignore') ? 1 : 0) +
+    pairCount;
 
   function choose(row: MpRow, choice: RowChoice | null): void {
     setStatus(null);
@@ -210,8 +214,8 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
     } else if (yields.length > 0 && yieldChoice === 'ignore') {
       decisions.push({ kind: 'ignore', rows: yields });
     }
-    // Los pares anulados se resuelven solos: se guardan con lo primero que guardes.
-    if (decisions.length > 0 && classified.cancelledPairs.length > 0) {
+    // Los pares anulados se resuelven solos: se guardan con lo primero que guardes, o solos.
+    if (classified.cancelledPairs.length > 0) {
       decisions.push({ kind: 'refunded', rows: classified.cancelledPairs.flat() });
     }
     return decisions;
@@ -264,7 +268,7 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   const outCount = report?.rows.filter((row) => row.direction === 'out').length ?? 0;
   const inCount = (report?.rows.length ?? 0) - outCount;
   const yieldsTotal = yields.reduce((sum, row) => sum + row.amountMinor, 0);
-  const done = classified !== null && pending.length === 0 && yields.length === 0;
+  const done = classified !== null && pending.length === 0 && yields.length === 0 && pairCount === 0;
 
   return (
     <main className="import-screen" hidden={hidden}>
@@ -313,7 +317,8 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
             {classified.cancelledPairs.length > 0 && (
               <p className="hint">
                 {plural(classified.cancelledPairs.length, 'compra anulada', 'compras anuladas')} con su
-                reintegro: no se {classified.cancelledPairs.length === 1 ? 'importa' : 'importan'}.
+                reintegro: no se {classified.cancelledPairs.length === 1 ? 'importa' : 'importan'} (se marca al
+                guardar).
               </p>
             )}
             {report.zeroRows > 0 && (
@@ -447,19 +452,23 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                                 Reintegro de un gasto que ya cargaste
                                 {purchase !== undefined &&
                                   `: ${categoryLabel(categoryById.get(purchase.categoryId))} ${money(purchase.amountMinor)} · ${formatDayLabel(purchase.date)}`}
-                                {purchase?.amountMinor === row.amountMinor && ' (mismo monto)'}.
+                                .
                               </p>
-                              <button
-                                type="button"
-                                className="chip"
-                                aria-pressed={choice?.kind === 'cancel'}
-                                disabled={busy}
-                                onClick={() => {
-                                  toggle(row, { kind: 'cancel' });
-                                }}
-                              >
-                                Anular el gasto
-                              </button>
+                              {purchase?.amountMinor === row.amountMinor ? (
+                                <button
+                                  type="button"
+                                  className="chip"
+                                  aria-pressed={choice?.kind === 'cancel'}
+                                  disabled={busy}
+                                  onClick={() => {
+                                    toggle(row, { kind: 'cancel' });
+                                  }}
+                                >
+                                  Anular el gasto
+                                </button>
+                              ) : (
+                                <p className="hint">El monto no coincide: cargalo como ingreso o ignoralo.</p>
+                              )}
                             </div>
                           )}
 

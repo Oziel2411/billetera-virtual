@@ -131,6 +131,15 @@ describe('parseMpReport', () => {
     expect(report.rows[0]?.type).toBe('CHARGEBACK');
   });
 
+  it('una pista con caracteres nuevos se acepta cruda; un tipo vacío o con | rechaza la fila', () => {
+    const report = parseMpReport(mpReportText([{ ...GOOD, method: 'nuevo-método 2', subUnit: 'Ventas/Otro (beta)*' }]));
+    expect(report.rows[0]).toMatchObject({ paymentMethod: 'nuevo-método 2', subUnit: 'Ventas/Otro (beta)*' });
+    for (const type of ['', 'A|B']) {
+      expect(formatError(() => parseMpReport(mpReportText([{ ...GOOD, type }]))).reason).toBe('bad-line');
+    }
+    expect(formatError(() => parseMpReport(mpReportText([{ ...GOOD, subUnit: 'x'.repeat(81) }]))).reason).toBe('bad-line');
+  });
+
   it('el mensaje del error nunca trae el contenido de la línea', () => {
     const error = formatError(() => parseMpReport(mpReportText([{ ...GOOD, amount: '-98765.4' }])));
     expect(error.message).not.toContain('98765');

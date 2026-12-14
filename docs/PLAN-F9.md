@@ -6,8 +6,8 @@
 > Estado al 14/12/2026:
 > - **Base:** `main` en `4b8d786`, con F8a, F4c, R1, R2c y R2d.
 > - **Verificaciones:** el usuario contestó V1 a V4 (§0).
-> - **Decisiones:** la 1 a la 7 y la 9, aprobadas el 10/12. La 8 cambia por el menú de R1 y queda **a confirmar** (§1).
-> - **Se implementa** con el OK del usuario a estos cambios.
+> - **Decisiones:** la 1 a la 7 y la 9, aprobadas el 10/12. La 8 cambió por el menú de R1, y el usuario la aprobó el 14/12 (§1).
+> - **Implementado** el 14/12 en la rama `claude/f9-importar-mp`. Los desvíos están en el §10.
 
 ---
 
@@ -39,7 +39,7 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 
 ## 1. Decisiones (confirmadas)
 
-> Aprobadas por el usuario el 10/12/2026, tal como están. **La 8 cambió el 14/12 y queda a confirmar:** el menú de R1 reemplazó al encabezado para el que estaba pensada.
+> Aprobadas por el usuario el 10/12/2026, tal como están. **La 8 cambió el 14/12** (el menú de R1 reemplazó al encabezado para el que estaba pensada), y el usuario aprobó la versión nueva ese mismo día.
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
@@ -50,7 +50,7 @@ El formato se conoce por un archivo real del usuario, que **no está en el repo*
 | 5 | Lo que ya cargaste a mano | La app **sugiere** el movimiento que coincide (mismo monto, ±1 día) y **vos confirmás** "Ya lo cargué". Nunca se vinculan solos | Vincular automáticamente si hay un solo candidato | Dos gastos del mismo monto en días seguidos son comunes (un café, un boleto). Un vínculo equivocado haría desaparecer un gasto real |
 | 6 | Cómo se recuerda lo procesado | **Una colección nueva, `importRows`, y sube `DATA_VERSION`** (a 5: la 4 es de F4c). Borrar un movimiento importado borra también su marca, y la fila vuelve a pendientes | (b) Un campo en el movimiento. (c) Una lista en `settings` | (b) no cubre lo ignorado, que no tiene movimiento. (c) crece sin límite y se reescribe entera. La versión sube porque una app anterior exportaría backups sin la colección nueva (F8 solo exporta las que conoce), y al restaurarlos se perdería. Con la v5 en disco, esa app pide actualizar |
 | 7 | Formatos | **Solo este reporte de Mercado Pago**, reconocido por su encabezado exacto. Los bancos se suman con un parser propio cada uno, cuando haya un archivo de ejemplo | Mapeo genérico de columnas, como dice `PLAN.md` §3 | Este plan se aparta de `PLAN.md` §3. El mapeo genérico no resuelve la falta de descripción, y aceptar "cualquier CSV" hace imposible fallar cerrado: un parser fijo sabe exactamente qué esperar y se testea contra eso |
-| 8 | Lugar en el menú (**a confirmar**) | **Importar** es una pestaña del menú, con su propio ícono. **Ajustes** sale del menú y pasa a un botón con engranaje en la barra de arriba, al lado de Bloquear. El menú queda en 6 pestañas: Cargar, Historial, Resumen, Tarjetas, Backup e Importar | (b) Siete pestañas. (c) Importar como un botón adentro de Historial. (d) La salida de R1 (`PLAN-R1.md`, riesgo 1): Backup pasa a la barra de arriba | R1 midió que 6 pestañas entran justas a 375px (unos 58px cada una), pero R2c sumó Ajustes como sexta, y con Importar serían 7 (unos 50px): el texto no se lee. Ajustes se usa poco (cambiar la frase, Face ID), así que puede ir arriba. Backup se usa todas las semanas y el recordatorio lleva ahí. (c) esconde una tarea frecuente |
+| 8 | Lugar en el menú (aprobada el 14/12) | **Importar** es una pestaña del menú, con su propio ícono. **Ajustes** sale del menú y pasa a un botón con engranaje en la barra de arriba, al lado de Bloquear. El menú queda en 6 pestañas: Cargar, Historial, Resumen, Tarjetas, Backup e Importar | (b) Siete pestañas. (c) Importar como un botón adentro de Historial. (d) La salida de R1 (`PLAN-R1.md`, riesgo 1): Backup pasa a la barra de arriba | R1 midió que 6 pestañas entran justas a 375px (unos 58px cada una), pero R2c sumó Ajustes como sexta, y con Importar serían 7 (unos 50px): el texto no se lee. Ajustes se usa poco (cambiar la frase, Face ID), así que puede ir arriba. Backup se usa todas las semanas y el recordatorio lleva ahí. (c) esconde una tarea frecuente |
 | 9 | Orden | F9 **después de F8a**, y **antes de F5–F7** | Después de F7, como dice `PLAN.md` | Importar mete muchos movimientos de una vez y sube `dataVersion`: conviene tener backup antes. Adelantarla a F5–F7 responde a lo que más te cuesta hoy, que es seguirle el rastro a Mercado Pago. **Cumplida:** F8a y F4c ya están en `main`, y F5–F7 todavía no |
 
 ---
@@ -290,3 +290,18 @@ Todos con el CSV inventado. **Ningún dato real.**
 5. **Un vínculo equivocado** ("Ya lo cargué" con el movimiento que no era): se deshace con "Volver a pendientes" en "Ver procesadas" (§3). El movimiento que cargaste a mano queda, y la fila vuelve a ofrecerse.
 6. **El CSV en claro en el teléfono:** depende de que lo borres (§5).
 7. **Cambio de versión:** `DATA_VERSION` 5 sigue la regla de F4a y F4b (invariante del §4), con el fixture de la v4 que exige F8. Si el orden con F4c se invierte, se intercambian los números (§4).
+
+---
+
+## 10. Desvíos de la implementación (14/12)
+1. **`classifyRows(report, importRows)`** no recibe el snapshot (el §3 decía `classifyRows(report, snapshot, importRows)`). Las coincidencias las calcula `matchCandidates` aparte, así que no le hacía falta.
+2. **La categoría se elige con un `<select>`**, no con la grilla de la carga rápida. Con muchas filas pendientes, una grilla de 15 categorías por fila hacía la pantalla interminable. En el iPhone, el `<select>` abre la rueda nativa.
+3. **Los pares anulados se guardan también solos**, no solo con lo primero que guardes. El botón Guardar los cuenta y sigue visible mientras haya pares sin marcar. Si no, un reporte posterior con una sola mitad la ofrecería como un gasto o un ingreso suelto.
+4. **"Anular el gasto" solo con el mismo monto**, en la UI y en `importBatch` (`invalid-amount`). Con un reintegro parcial, o con una compra editada en el Historial, se carga como ingreso o se ignora.
+5. **Las pistas no validan su contenido.**
+   - `PAYMENT_METHOD_TYPE` y `SUB_UNIT` solo tienen un tope de 80 caracteres.
+   - `TRANSACTION_TYPE` no puede ser vacío ni tener `|`, porque va en la clave.
+
+   Así, un valor nuevo de Mercado Pago no rechaza el archivo entero. El parser se probó contra el reporte real del usuario, sin copiar nada al repo: leyó todas las filas, y los conteos coincidieron con un análisis independiente.
+6. **Código nuevo `already-imported`**, para una fila ya procesada o un movimiento ya vinculado, sea por otra pestaña o por el mismo lote.
+7. **La nota del ingreso agrupado** de rendimientos es "Rendimientos de Mercado Pago", para reconocerlo en el Historial.

@@ -1063,6 +1063,30 @@ describe('VaultStore: importación de Mercado Pago (F9)', () => {
     await expectRoundTrip(store, name);
   });
 
+  it('anular con otro monto (reintegro parcial o compra editada) da invalid-amount y no borra nada', async () => {
+    const { store, name } = await openStore();
+    const purchase = parseMpReport(
+      mpReportText([{ id: '900000000051', amount: '-7000.00', at: '2026-11-29T09:00:00.000-04:00' }]),
+    ).rows[0];
+    if (purchase === undefined) throw new Error('falta la compra');
+    await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'create', rows: [purchase], categoryId: groceriesId, note: '' }] });
+    const refundReport = parseMpReport(
+      mpReportText([{ id: '900000000051', type: 'REFUND', amount: '2000.00', at: '2026-12-08T09:00:00.000-04:00' }]),
+    );
+    const pending = classifyRows(refundReport, store.getSnapshot().importRows).pending[0];
+    if (pending?.refundOf == null) throw new Error('el reintegro tendría que apuntar a la compra');
+    const error = await batchError(
+      store.importBatch({
+        accountId: mpAccountId,
+        decisions: [{ kind: 'cancel-purchase', row: pending.row, purchaseMarkId: pending.refundOf.id }],
+      }),
+    );
+    expect(error.validation.code).toBe('invalid-amount');
+    expect(store.getSnapshot().transactions).toHaveLength(1);
+    expect(store.getSnapshot().importRows.map((mark) => mark.decision)).toStrictEqual(['imported']);
+    await expectRoundTrip(store, name);
+  });
+
   it('una bóveda v4 (sin importRows) carga, migra a v5 y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     const seeded = new VaultStore(adapter, key);
