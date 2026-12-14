@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   InstallGuardError,
+  InvalidVaultError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from '../app';
@@ -12,14 +13,16 @@ import {
   RestoreFailedError,
   UnsupportedBackupFormatError,
 } from '../backup';
+import { WeakPassphraseError } from '../crypto';
 import { ValidationError } from '../domain';
 import type { AmountParseReason, ValidationCode } from '../domain';
-import { VaultExistsError } from '../storage';
+import { VaultChangedError, VaultExistsError } from '../storage';
 import {
   backupErrorMessage,
   cardErrorMessage,
   draftErrorMessage,
   exportErrorMessage,
+  passphraseChangeErrorMessage,
   paymentErrorMessage,
   transactionErrorMessage,
   unlockErrorMessage,
@@ -182,5 +185,22 @@ describe('mensajes de backup', () => {
     const message = unlockErrorMessage(new RestoreFailedError(new Error('falló con 123456')));
     expect(message).toBe('No se pudo restaurar. Tus datos siguen como estaban.');
     expect(message).not.toContain('123456');
+  });
+});
+
+describe('R2c: cambiar la frase y la bóveda cambiada', () => {
+  it('unlockErrorMessage con VaultChangedError', () => {
+    expect(unlockErrorMessage(new VaultChangedError())).toBe('La bóveda cambió en otra pestaña. Volvé a desbloquear.');
+  });
+
+  it('passphraseChangeErrorMessage', () => {
+    expect(passphraseChangeErrorMessage(new WrongPassphraseError())).toBe('La frase actual no es correcta.');
+    expect(passphraseChangeErrorMessage(new WeakPassphraseError(12))).toBe(
+      'La frase nueva tiene que tener al menos 12 caracteres.',
+    );
+    expect(passphraseChangeErrorMessage(new VaultChangedError())).toMatch(/otra pestaña/);
+    expect(passphraseChangeErrorMessage(new InvalidVaultError())).toMatch(/dañados/);
+    const generic = passphraseChangeErrorMessage(new Error('falló con 123456'));
+    expect(generic).toBe('No se pudo cambiar la frase. Sigue siendo la de antes.');
   });
 });

@@ -6,8 +6,13 @@ export {
   KDF_ITERATIONS,
   MIN_KDF_ITERATIONS,
   MIN_PASSPHRASE_CODEPOINTS,
+  PRF_SALT_BYTES,
   SALT_BYTES,
+  WRAPPED_DEK_BYTES,
 } from './constants';
+export type { CryptoVersion } from './constants';
+export { deriveFaceIdKek, generateDek, unwrapDek, wrapDek } from './dek';
+export type { DekCopy } from './dek';
 export {
   aadFor,
   normalizePassphrase,

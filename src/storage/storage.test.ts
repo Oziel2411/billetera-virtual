@@ -3,7 +3,17 @@ import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { KDF_ITERATIONS, aadFor, deriveKey, encrypt, generateSalt, utf8Encode } from '../crypto';
 import type { Bytes } from '../crypto';
-import { DexieAdapter, EncryptedRepo, IntegrityError, MemoryAdapter, VaultExistsError, isUuid, newId } from './index';
+import {
+  DexieAdapter,
+  EncryptedRepo,
+  IntegrityError,
+  MemoryAdapter,
+  VaultChangedError,
+  VaultExistsError,
+  isUuid,
+  newId,
+  sameMeta,
+} from './index';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from './index';
 
 interface Gasto {
@@ -319,5 +329,60 @@ describe('MemoryAdapter', () => {
     const first = dumped[0];
     if (first !== undefined) first.iv[0] = 50;
     expect(adapter.dump().every((record) => record.iv[0] !== 50)).toBe(true);
+  });
+});
+
+describe.each(ADAPTERS)('R2c: getAllRecords, swapVault y updateMeta sobre %s', (_name, makeAdapter) => {
+  it('getAllRecords trae los registros de todas las colecciones', async () => {
+    const adapter = makeAdapter();
+    const records = [fakeRecord('gastos', 1), fakeRecord('otros', 2), fakeRecord('rara', 3)];
+    await adapter.transaction(records.map((record): WriteOp => ({ type: 'put', record })));
+    expect((await adapter.getAllRecords()).sort(byKey)).toStrictEqual([...records].sort(byKey));
+  });
+
+  it('swapVault reemplaza todo si la meta es la esperada', async () => {
+    const adapter = makeAdapter();
+    await adapter.initMeta(fakeMeta(1));
+    await adapter.transaction([{ type: 'put', record: fakeRecord('gastos', 1) }]);
+    const fresh = [fakeRecord('gastos', 7)];
+    await adapter.swapVault(fakeMeta(1), fakeMeta(9), fresh);
+    expect(await stateOf(adapter)).toStrictEqual({ meta: fakeMeta(9), records: fresh, count: 1 });
+  });
+
+  it('swapVault con otra meta da VaultChangedError y no escribe nada', async () => {
+    const adapter = makeAdapter();
+    await adapter.initMeta(fakeMeta(1));
+    await adapter.transaction([{ type: 'put', record: fakeRecord('gastos', 1) }]);
+    const before = await stateOf(adapter);
+    await expect(adapter.swapVault(fakeMeta(2), fakeMeta(9), [fakeRecord('gastos', 7)])).rejects.toBeInstanceOf(
+      VaultChangedError,
+    );
+    expect(await stateOf(adapter)).toStrictEqual(before);
+  });
+
+  it('swapVault sin meta da VaultChangedError', async () => {
+    const adapter = makeAdapter();
+    await expect(adapter.swapVault(fakeMeta(1), fakeMeta(9), [])).rejects.toBeInstanceOf(VaultChangedError);
+    expect(await adapter.getMeta()).toBeUndefined();
+  });
+
+  it('updateMeta cambia solo la meta, y solo si es la esperada', async () => {
+    const adapter = makeAdapter();
+    await adapter.initMeta(fakeMeta(1));
+    await adapter.transaction([{ type: 'put', record: fakeRecord('gastos', 1) }]);
+    const records = (await stateOf(adapter)).records;
+    await expect(adapter.updateMeta(fakeMeta(2), fakeMeta(9))).rejects.toBeInstanceOf(VaultChangedError);
+    expect(await adapter.getMeta()).toStrictEqual(fakeMeta(1));
+    await adapter.updateMeta(fakeMeta(1), fakeMeta(9));
+    expect(await stateOf(adapter)).toStrictEqual({ meta: fakeMeta(9), records, count: 1 });
+  });
+});
+
+describe('sameMeta', () => {
+  it('compara byte a byte y las claves opcionales', () => {
+    expect(sameMeta(fakeMeta(1), fakeMeta(1))).toBe(true);
+    expect(sameMeta(fakeMeta(1), fakeMeta(2))).toBe(false);
+    expect(sameMeta(undefined, fakeMeta(1))).toBe(false);
+    expect(sameMeta({ ...fakeMeta(1), extra: 1 } as unknown as VaultMeta, fakeMeta(1))).toBe(false);
   });
 });

@@ -6,13 +6,13 @@ import type { LocalDate } from '../domain';
 import { DexieAdapter, VaultExistsError } from '../storage';
 import { restoredBackupDate, sealBackup, stageBackup as stageBackupFile, verifySealed } from './backup';
 import type { BackupSource, DeviceState, PreparedBackup, StagedBackup, StagedSummary } from './backup';
-import { InstallGuardError, NoVaultError } from './errors';
+import { InstallGuardError, InvalidVaultError, NoVaultError } from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
 import type { InstallContext } from './install-guard';
 import { requestPersistence } from './persist';
 import type { PersistenceResult } from './persist';
 import { useAutoLock } from './use-auto-lock';
-import { createVault, restoreVault, unlockVault } from './vault';
+import { changePassphrase as changeVaultPassphrase, createVault, restoreVault, unlockVault } from './vault';
 import { VaultStore } from './vault-store';
 
 export type SessionStatus =
@@ -32,11 +32,18 @@ export interface Session {
   readonly carriedError: unknown;
   /** Hay un backup validado en memoria (con su clave), esperando la confirmación. */
   readonly staged: boolean;
+  /** El desbloqueo está migrando una bóveda v1 a v2 (R2c): la pantalla lo avisa. */
+  readonly migrating: boolean;
   /** Uso interno de `useVault`. Devuelve el store solo mientras está desbloqueada. */
   readonly getStore: () => VaultStore | null;
   readonly setup: (passphrase: string) => Promise<void>;
   readonly unlock: (passphrase: string) => Promise<void>;
   readonly lock: () => void;
+  /**
+   * Cambia la frase de la bóveda abierta (R2c §2.6). Solo vuelve a envolver la DEK. Deja vencido el
+   * aviso de backup y bloquea las otras pestañas.
+   */
+  readonly changePassphrase: (current: string, next: string) => Promise<void>;
   /** Arma y verifica un backup de la bóveda abierta. El `File` solo tiene datos cifrados. */
   readonly exportBackup: () => Promise<PreparedBackup>;
   /** Guarda `lastBackupOn` = hoy. Si la app se bloqueó mientras tanto, no hace nada. Nunca lanza. */
@@ -104,6 +111,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // El backup validado (con su clave y datos descifrados) también vive solo en un ref.
   const stagedRef = useRef<StagedBackup | null>(null);
   const [staged, setStaged] = useState(false);
+  const [migrating, setMigrating] = useState(false);
   /** Sube con cada descarte: un staging que termina después ya no vale. */
   const stagingGenRef = useRef(0);
   /** Sube con cada bloqueo: una restauración que termina después no abre la bóveda. */
@@ -172,7 +180,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const unlock = useCallback(
     async (passphrase: string) => {
       setCarriedError(null);
-      await open(await unlockVault(adapter, passphrase));
+      const progress = { migrated: false };
+      try {
+        const key = await unlockVault(adapter, passphrase, {
+          onMigrating: () => {
+            progress.migrated = true;
+            setMigrating(true);
+          },
+        });
+        // La meta cambió: las otras pestañas tienen la clave vieja.
+        if (progress.migrated) channelRef.current?.postMessage(VAULT_REPLACED);
+        await open(key);
+      } finally {
+        setMigrating(false);
+      }
     },
     [adapter, open],
   );
@@ -225,11 +246,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (store === null || key === null) throw new NoVaultError();
     const meta = await adapter.getMeta();
     if (meta === undefined) throw new NoVaultError();
+    if (meta.cryptoVersion !== 2) throw new InvalidVaultError();
     const data = await store.exportData();
     const file = await sealBackup(data, key, meta, todayIn(new Date()));
     await verifySealed(file, key, data);
     return { file, transactions: data.transactions.length, cards: data.cards.length };
   }, [adapter]);
+
+  const changePassphrase = useCallback(
+    async (current: string, next: string): Promise<void> => {
+      const store = storeRef.current;
+      if (store === null) throw new NoVaultError();
+      await changeVaultPassphrase(adapter, current, next);
+      channelRef.current?.postMessage(VAULT_REPLACED);
+      try {
+        await store.clearBackupMark();
+      } catch {
+        // La frase ya cambió: si falla, solo queda el aviso de backup como estaba.
+      }
+    },
+    [adapter],
+  );
 
   const markBackupShared = useCallback(async (): Promise<void> => {
     const store = storeRef.current;
@@ -323,10 +360,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       persistence,
       carriedError,
       staged,
+      migrating,
       getStore,
       setup,
       unlock,
       lock,
+      changePassphrase,
       exportBackup,
       markBackupShared,
       stageBackup,
@@ -338,10 +377,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       persistence,
       carriedError,
       staged,
+      migrating,
       getStore,
       setup,
       unlock,
       lock,
+      changePassphrase,
       exportBackup,
       markBackupShared,
       stageBackup,

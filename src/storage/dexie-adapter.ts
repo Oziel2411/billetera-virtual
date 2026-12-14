@@ -1,6 +1,7 @@
 import Dexie from 'dexie';
 import type { Table } from 'dexie';
-import { VaultExistsError } from './errors';
+import { VaultChangedError, VaultExistsError } from './errors';
+import { sameMeta } from './meta-equal';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from './types';
 
 class VaultDb extends Dexie {
@@ -48,6 +49,10 @@ export class DexieAdapter implements StorageAdapter {
     return this.db.records.where('store').equals(store).toArray();
   }
 
+  getAllRecords(): Promise<EncryptedRecord[]> {
+    return this.db.records.toArray();
+  }
+
   put(record: EncryptedRecord): Promise<void> {
     return this.transaction([{ type: 'put', record }]);
   }
@@ -75,6 +80,23 @@ export class DexieAdapter implements StorageAdapter {
       await this.db.records.clear();
       await this.db.meta.put(meta);
       await this.db.records.bulkPut([...records]);
+    });
+  }
+
+  /** Lee y compara la meta dentro de la misma transacción: nadie escribe en el medio. */
+  swapVault(expected: VaultMeta, meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
+    return this.db.transaction('rw', this.db.meta, this.db.records, async () => {
+      if (!sameMeta(await this.db.meta.get('vault'), expected)) throw new VaultChangedError();
+      await this.db.records.clear();
+      await this.db.meta.put(meta);
+      await this.db.records.bulkPut([...records]);
+    });
+  }
+
+  updateMeta(expected: VaultMeta, next: VaultMeta): Promise<void> {
+    return this.db.transaction('rw', this.db.meta, async () => {
+      if (!sameMeta(await this.db.meta.get('vault'), expected)) throw new VaultChangedError();
+      await this.db.meta.put(next);
     });
   }
 

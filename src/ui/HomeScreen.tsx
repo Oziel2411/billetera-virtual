@@ -7,10 +7,11 @@ import { HistoryScreen } from './HistoryScreen';
 import { Icon } from './icons';
 import type { IconName } from './icons';
 import { QuickEntry } from './QuickEntry';
+import { SettingsScreen } from './SettingsScreen';
 import { SummaryScreen } from './SummaryScreen';
 import { resetViewport } from './viewport';
 
-type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup';
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'settings';
 
 const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
   { id: 'entry', label: 'Cargar', icon: 'plus' },
@@ -18,6 +19,7 @@ const MODULES: readonly { readonly id: Module; readonly label: string; readonly 
   { id: 'summary', label: 'Resumen', icon: 'chart-pie' },
   { id: 'cards', label: 'Tarjetas', icon: 'credit-card' },
   { id: 'backup', label: 'Backup', icon: 'archive' },
+  { id: 'settings', label: 'Ajustes', icon: 'settings' },
 ];
 
 /** El armazón de la app desbloqueada: encabezado con el menú arriba y el módulo activo. */
@@ -102,6 +104,7 @@ export function HomeScreen() {
       {module === 'summary' && <SummaryScreen snapshot={snapshot} />}
       {module === 'cards' && <CardsScreen snapshot={snapshot} store={store} />}
       {module === 'backup' && <BackupScreen snapshot={snapshot} />}
+      {module === 'settings' && <SettingsScreen />}
     </>
   );
 }

@@ -14,10 +14,11 @@ import {
   backupAad,
   base64ToBytes,
   bytesToBase64,
+  parseEnvelope,
   serializeEnvelope,
 } from '../backup';
 import type { Bytes } from '../crypto';
-import { KDF_ITERATIONS, createVerifier, deriveKey, encrypt, generateSalt } from '../crypto';
+import { createVerifier, decrypt, deriveKey, encrypt, generateSalt } from '../crypto';
 import {
   DEFAULT_ACCOUNTS,
   DEFAULT_CATEGORIES,
@@ -29,8 +30,8 @@ import {
   readString,
 } from '../domain';
 import type { LocalDate, TransactionInput } from '../domain';
-import { DexieAdapter, EncryptedRepo, VaultExistsError } from '../storage';
-import type { StorageAdapter, VaultMeta } from '../storage';
+import { DexieAdapter, EncryptedRepo, MemoryAdapter, VaultExistsError } from '../storage';
+import type { StorageAdapter, VaultMetaV2 } from '../storage';
 import {
   backupReminder,
   restoredBackupDate,
@@ -40,8 +41,8 @@ import {
   verifySealed,
 } from './backup';
 import type { BackupSource, StagedBackup } from './backup';
-import { InstallGuardError, UnsupportedDataVersionError, WrongPassphraseError } from './errors';
-import { restoreVault, unlockVault } from './vault';
+import { InstallGuardError, InvalidVaultError, UnsupportedDataVersionError, WrongPassphraseError } from './errors';
+import { createVault, restoreVault, unlockVault } from './vault';
 import { DATA_VERSION, VaultStore } from './vault-store';
 import type { VaultSnapshot } from './vault-store';
 
@@ -49,19 +50,15 @@ const PASSPHRASE = 'una frase larga para las pruebas';
 const ALLOWED = { standalone: true, allowBrowser: false } as const;
 const TODAY = parseLocalDate('2026-12-02');
 
-// La clave se deriva una sola vez: solo tres tests pagan PBKDF2 (ida y vuelta, frase y salt).
+// La bóveda (v2) se crea una sola vez: solo unos pocos tests pagan PBKDF2. `key` es la DEK.
 let key: CryptoKey;
-let meta: VaultMeta;
+let meta: VaultMetaV2;
 beforeAll(async () => {
-  const salt = generateSalt();
-  key = await deriveKey(PASSPHRASE, salt, KDF_ITERATIONS);
-  meta = {
-    id: 'vault',
-    salt,
-    kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: KDF_ITERATIONS },
-    cryptoVersion: 1,
-    verifier: await createVerifier(key),
-  };
+  const memory = new MemoryAdapter();
+  key = await createVault(memory, PASSPHRASE, ALLOWED);
+  const created = await memory.getMeta();
+  if (created?.cryptoVersion !== 2) throw new Error('falta la meta v2');
+  meta = created;
 });
 
 const opened: { adapter: DexieAdapter; name: string }[] = [];
@@ -183,7 +180,7 @@ function omit(value: object, name: string): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== name));
 }
 
-type Section = 'kdf' | 'verifier' | 'payload';
+type Section = 'kdf' | 'wrappedDek' | 'verifier' | 'payload';
 
 /** Cambia un campo base64 del sobre, como lo haría alguien con el archivo en la mano. */
 function tamper(text: string, section: Section, field: string, change: (bytes: Bytes) => Bytes): string {
@@ -217,14 +214,15 @@ function sealedField(text: string, section: Section, field: string): string {
   return part[field];
 }
 
-/** Un payload armado a mano (versiones viejas), cifrado con la clave del test. */
+/** Un payload armado a mano (versiones viejas de los datos), en un sobre formato 2 con la DEK del test. */
 async function sealHand(payload: unknown): Promise<string> {
   return serializeEnvelope({
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
     kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: meta.kdf.iterations, salt: meta.salt },
+    wrappedDek: meta.wrappedDek,
     verifier: meta.verifier,
-    payload: await encrypt(key, payload, backupAad()),
+    payload: await encrypt(key, payload, backupAad(2)),
   });
 }
 
@@ -369,10 +367,10 @@ describe('fallas: el destino queda idéntico', () => {
     );
   });
 
-  it('formatVersion 2 → UnsupportedBackupFormatError, sin descifrar', async () => {
+  it('formatVersion 3 → UnsupportedBackupFormatError, sin descifrar', async () => {
     const { store } = await openVault();
     const envelope = envelopeOf(await exportText(store));
-    const changed = JSON.stringify({ ...envelope, formatVersion: 2 });
+    const changed = JSON.stringify({ ...envelope, formatVersion: 3 });
     let decrypts = -1;
     await expectRejectedAndUntouched(async (dest) => {
       // El espía va recién acá: preparar el destino sí descifra.
@@ -584,7 +582,7 @@ describe('el archivo', () => {
     await store.createTransaction({ ...baseInput, note: 'Regalo para la tía', amountMinor: 4815162342 });
     await store.createTransaction({ ...baseInput, source: { kind: 'card', cardId: card.id, installments: 3 } });
     const text = await exportText(store);
-    expect(Object.keys(envelopeOf(text)).sort()).toStrictEqual(['format', 'formatVersion', 'kdf', 'payload', 'verifier']);
+    expect(Object.keys(envelopeOf(text)).sort()).toStrictEqual(['format', 'formatVersion', 'kdf', 'payload', 'verifier', 'wrappedDek']);
     const secrets = [
       'Naranja',
       'Peluquería',
@@ -715,5 +713,81 @@ describe('restoredBackupDate: la fecha del backup restaurado', () => {
     expect(sortSnapshot(reloaded.getSnapshot()).transactions).toStrictEqual(
       sortSnapshot(staged.store.getSnapshot()).transactions,
     );
+  });
+});
+
+describe('R2c: formato 1 y formato 2', () => {
+  /** Baja un backup formato 2 a formato 1: la clave de la frase cifra el verificador y el payload. */
+  async function asFormat1(text: string): Promise<string> {
+    const v2 = parseEnvelope(text);
+    if (v2.formatVersion !== 2) throw new Error('se esperaba formato 2');
+    const plain = await decrypt(key, v2.payload, backupAad(2));
+    const salt = generateSalt();
+    const keyV1 = await deriveKey(PASSPHRASE, salt, meta.kdf.iterations);
+    return serializeEnvelope({
+      format: BACKUP_FORMAT,
+      formatVersion: 1,
+      kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: meta.kdf.iterations, salt },
+      verifier: await createVerifier(keyV1, 1),
+      payload: await encrypt(keyV1, plain, backupAad(1)),
+    });
+  }
+
+  it('un backup formato 1 se importa y queda v2 en memoria; restaurado, abre con la misma frase', async () => {
+    const { store } = await openVault();
+    await store.createTransaction(baseInput);
+    const v1Text = await asFormat1(await exportText(store));
+    const staged = await stageBackup(new File([v1Text], 'b.json'), PASSPHRASE);
+    expect(staged.meta.cryptoVersion).toBe(2);
+    expect(staged.meta.faceId).toBeUndefined();
+    expect(staged.summary.counts.transactions).toBe(1);
+
+    const { adapter, name } = freshDb();
+    await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+    const dek = await unlockVault(reopen(name), PASSPHRASE);
+    const reopened = new VaultStore(reopen(name), dek);
+    await reopened.load();
+    expect(reopened.getSnapshot().transactions).toHaveLength(1);
+  });
+
+  it('formato 1 con la frase incorrecta da WrongPassphraseError', async () => {
+    const { store } = await openVault();
+    const v1Text = await asFormat1(await exportText(store));
+    await expect(stageBackup(new File([v1Text], 'b.json'), 'otra frase totalmente distinta')).rejects.toBeInstanceOf(
+      WrongPassphraseError,
+    );
+  });
+
+  it('formato 2: la DEK envuelta adulterada no se distingue de una frase incorrecta', async () => {
+    const { store } = await openVault();
+    const text = tamper(await exportText(store), 'wrappedDek', 'ciphertext', flip(0));
+    await expect(stageBackup(new File([text], 'b.json'), PASSPHRASE)).rejects.toBeInstanceOf(WrongPassphraseError);
+  });
+
+  it('formato 2: el verificador adulterado da CorruptBackupError con la frase correcta', async () => {
+    const { store } = await openVault();
+    const text = tamper(await exportText(store), 'verifier', 'ciphertext', flip(0));
+    await expect(stageBackup(new File([text], 'b.json'), PASSPHRASE)).rejects.toBeInstanceOf(CorruptBackupError);
+  });
+
+  it('stageBackupWithKey solo acepta formato 2', async () => {
+    const { store } = await openVault();
+    const v1Text = await asFormat1(await exportText(store));
+    await expect(stageBackupWithKey(v1Text, key)).rejects.toBeInstanceOf(BackupFormatError);
+  });
+
+  it('restaurar nunca escribe una meta con copia de Face ID', async () => {
+    const { store } = await openVault();
+    const staged = await stageBackupWithKey(await exportText(store), key);
+    const faceId = {
+      credentialId: new Uint8Array([1]),
+      prfSalt: new Uint8Array(32),
+      wrappedDek: { iv: new Uint8Array(12), ciphertext: new Uint8Array(48) },
+    };
+    const { adapter } = freshDb();
+    await expect(
+      restoreVault(adapter, { ...staged, meta: { ...staged.meta, faceId } }, ALLOWED, { replaceExisting: false }),
+    ).rejects.toBeInstanceOf(InvalidVaultError);
+    expect(await adapter.getMeta()).toBeUndefined();
   });
 });

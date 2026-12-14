@@ -22,7 +22,7 @@ import {
 } from '../domain';
 import type { AmountParseReason, ValidationCode } from '../domain';
 import type { DraftError } from '../app';
-import { IntegrityError, VaultExistsError } from '../storage';
+import { IntegrityError, VaultChangedError, VaultExistsError } from '../storage';
 
 // Mensajes fijos: nunca se muestra el texto de una excepción desconocida.
 
@@ -94,7 +94,24 @@ export function unlockErrorMessage(error: unknown): string {
   if (error instanceof RestoreFailedError) {
     return 'No se pudo restaurar. Tus datos siguen como estaban.';
   }
+  if (error instanceof VaultChangedError) {
+    return 'La bóveda cambió en otra pestaña. Volvé a desbloquear.';
+  }
   return dataErrorMessage(error) ?? 'No se pudo desbloquear. Probá de nuevo.';
+}
+
+/** Cambiar la frase (R2c §2.6). Si falla, la frase sigue siendo la de antes. */
+export function passphraseChangeErrorMessage(error: unknown): string {
+  if (error instanceof WrongPassphraseError) {
+    return 'La frase actual no es correcta.';
+  }
+  if (error instanceof WeakPassphraseError) {
+    return `La frase nueva tiene que tener al menos ${String(MIN_PASSPHRASE_CODEPOINTS)} caracteres.`;
+  }
+  if (error instanceof VaultChangedError) {
+    return 'La bóveda cambió en otra pestaña. Bloqueá y volvé a entrar.';
+  }
+  return dataErrorMessage(error) ?? 'No se pudo cambiar la frase. Sigue siendo la de antes.';
 }
 
 const EXPORT_MESSAGE = 'No se pudo preparar el backup. Probá de nuevo.';

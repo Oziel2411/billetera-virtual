@@ -1,4 +1,5 @@
-import { VaultExistsError } from './errors';
+import { VaultChangedError, VaultExistsError } from './errors';
+import { sameMeta } from './meta-equal';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, WriteOp } from './types';
 
 /** Como IndexedDB: la falla llega como rechazo, con un `Error` (`DataCloneError` es un `DOMException`). */
@@ -50,6 +51,10 @@ export class MemoryAdapter implements StorageAdapter {
     return Promise.resolve(found.map((record) => structuredClone(record)));
   }
 
+  getAllRecords(): Promise<EncryptedRecord[]> {
+    return Promise.resolve(this.dump());
+  }
+
   put(record: EncryptedRecord): Promise<void> {
     return this.transaction([{ type: 'put', record }]);
   }
@@ -84,6 +89,21 @@ export class MemoryAdapter implements StorageAdapter {
       }
       this.meta = nextMeta;
       this.records = next;
+      return Promise.resolve();
+    } catch (error) {
+      return reject(error);
+    }
+  }
+
+  swapVault(expected: VaultMeta, meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
+    if (!sameMeta(this.meta, expected)) return Promise.reject(new VaultChangedError());
+    return this.replaceVault(meta, records);
+  }
+
+  updateMeta(expected: VaultMeta, next: VaultMeta): Promise<void> {
+    if (!sameMeta(this.meta, expected)) return Promise.reject(new VaultChangedError());
+    try {
+      this.meta = structuredClone(next);
       return Promise.resolve();
     } catch (error) {
       return reject(error);

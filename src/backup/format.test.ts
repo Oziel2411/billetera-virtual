@@ -118,11 +118,11 @@ describe('parseEnvelope', () => {
     expectMalformed(JSON.stringify({ ...envelope, payload: { iv: b64(12), ciphertext: b64(16), tag: '' } }));
   });
 
-  it('formatVersion 2 → UnsupportedBackupFormatError, aunque el resto cambie', () => {
-    expect(() => parseEnvelope(JSON.stringify({ ...validEnvelope(), formatVersion: 2 }))).toThrow(
+  it('formatVersion 3 → UnsupportedBackupFormatError, aunque el resto cambie', () => {
+    expect(() => parseEnvelope(JSON.stringify({ ...validEnvelope(), formatVersion: 3 }))).toThrow(
       UnsupportedBackupFormatError,
     );
-    expect(() => parseEnvelope(JSON.stringify({ format: 'billetera-backup', formatVersion: 2, otro: true }))).toThrow(
+    expect(() => parseEnvelope(JSON.stringify({ format: 'billetera-backup', formatVersion: 3, otro: true }))).toThrow(
       UnsupportedBackupFormatError,
     );
   });
@@ -301,5 +301,28 @@ describe('padPayload', () => {
       expect(padded.pad.length).toBeLessThan(PAD_BLOCK_BYTES);
       expect(() => parsePayload(JSON.parse(JSON.stringify(padded)), SUPPORTED)).not.toThrow();
     }
+  });
+});
+
+describe('parseEnvelope: formato 2 (R2c)', () => {
+  function v2(): Record<string, unknown> {
+    return { ...validEnvelope(), formatVersion: 2, wrappedDek: { iv: b64(12), ciphertext: b64(48) } };
+  }
+
+  it('acepta un sobre formato 2 con la DEK envuelta', () => {
+    const envelope = parseEnvelope(JSON.stringify(v2()));
+    expect(envelope.formatVersion).toBe(2);
+    if (envelope.formatVersion === 2) expect(envelope.wrappedDek.ciphertext).toHaveLength(48);
+  });
+
+  it('las claves son las exactas de cada versión', () => {
+    expectMalformed(JSON.stringify({ ...validEnvelope(), wrappedDek: { iv: b64(12), ciphertext: b64(48) } }));
+    const sinDek = Object.fromEntries(Object.entries(v2()).filter(([name]) => name !== 'wrappedDek'));
+    expectMalformed(JSON.stringify(sinDek));
+  });
+
+  it('la DEK envuelta tiene que medir 48 bytes y el IV 12', () => {
+    expectMalformed(JSON.stringify({ ...v2(), wrappedDek: { iv: b64(12), ciphertext: b64(47) } }));
+    expectMalformed(JSON.stringify({ ...v2(), wrappedDek: { iv: b64(11), ciphertext: b64(48) } }));
   });
 });

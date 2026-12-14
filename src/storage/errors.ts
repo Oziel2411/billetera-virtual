@@ -13,3 +13,12 @@ export class IntegrityError extends Error {
     super(message);
   }
 }
+
+/** La meta cambió entre que se leyó y se quiso escribir (otra pestaña). No se escribió nada. */
+export class VaultChangedError extends Error {
+  override readonly name = 'VaultChangedError';
+
+  constructor() {
+    super('La bóveda cambió en otra pestaña.');
+  }
+}

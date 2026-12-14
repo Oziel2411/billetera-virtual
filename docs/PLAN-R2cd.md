@@ -206,7 +206,7 @@ Si en el medio se bloquea la app o se cancela, se descarta todo lo que había en
    - ida y vuelta de un v2;
    - un **v1 armado como hoy** se importa y queda v2 en memoria;
    - v2 con la frase incorrecta da `WrongPassphraseError`;
-   - con la `wrappedDek` o el payload adulterados, `CorruptBackupError`;
+   - con la `wrappedDek` adulterada, `WrongPassphraseError` (no se distingue de una frase incorrecta, §2.4); con el verificador o el payload adulterados, `CorruptBackupError`;
    - las claves de más o de menos para cada versión dan `malformed`;
    - el formato 3 da `UnsupportedBackupFormatError`;
    - restaurar descarta el `faceId`;

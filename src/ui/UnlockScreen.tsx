@@ -11,7 +11,7 @@ const APP_ICON = `${import.meta.env.BASE_URL}icons/icon-192.png`;
 const PRF_TEST_URL = `${import.meta.env.BASE_URL}test-prf.html`;
 
 export function UnlockScreen() {
-  const { unlock, carriedError } = useSession();
+  const { unlock, carriedError, migrating } = useSession();
   const phraseRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() =>
@@ -58,13 +58,18 @@ export function UnlockScreen() {
           }}
         >
           <PassphraseInput label="Frase" name="passphrase" inputRef={phraseRef} disabled={busy} autoFocus />
+          {migrating && (
+            <p className="hint" role="status">
+              Actualizando la seguridad de tu bóveda. Tarda unos segundos: no cierres la app.
+            </p>
+          )}
           {error !== null && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           <button type="submit" className="access-submit" disabled={busy}>
-            {busy ? 'Desbloqueando…' : 'Desbloquear'}
+            {busy ? (migrating ? 'Actualizando la seguridad…' : 'Desbloqueando…') : 'Desbloquear'}
           </button>
         </form>
       </section>

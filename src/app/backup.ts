@@ -15,14 +15,22 @@ import {
   parsePayload,
   serializeEnvelope,
 } from '../backup';
-import type { BackupCollection, BackupEntity, BackupEnvelope, BackupPayloadCollections } from '../backup';
-import { CRYPTO_VERSION, DecryptionError, checkVerifier, decrypt, deriveKey, encrypt } from '../crypto';
+import type {
+  BackupCollection,
+  BackupEntity,
+  BackupEnvelope,
+  BackupEnvelopeV1,
+  BackupEnvelopeV2,
+  BackupPayloadCollections,
+} from '../backup';
+import { DecryptionError, checkVerifier, createVerifier, decrypt, deriveKey, encrypt, unwrapDek } from '../crypto';
+import type { Bytes } from '../crypto';
 import { InvalidEntityError, addDays, compareDates, isRecord, readString } from '../domain';
 import type { LocalDate } from '../domain';
 import { EncryptedRepo, MemoryAdapter } from '../storage';
-import type { EncryptedRecord, VaultMeta, WriteOp } from '../storage';
+import type { EncryptedRecord, VaultMeta, VaultMetaV1, VaultMetaV2, WriteOp } from '../storage';
 import { CorruptDataError, InvalidVaultError, WrongPassphraseError } from './errors';
-import { assertMetaValid } from './vault';
+import { assertMetaValid, wrapNewDek } from './vault';
 import { DATA_VERSION, VaultStore } from './vault-store';
 import type { VaultExport } from './vault-store';
 
@@ -57,7 +65,8 @@ export interface StagedSummary extends BackupSummary {
  * de la sesión, nunca en la UI.
  */
 export interface StagedBackup {
-  readonly meta: VaultMeta;
+  /** Siempre v2: un backup formato 1 se convierte en memoria al validarlo (T9). Nunca trae `faceId`. */
+  readonly meta: VaultMetaV2;
   /** Los registros del `MemoryAdapter` después de la migración, tal cual: es lo que se escribe. */
   readonly records: readonly EncryptedRecord[];
   readonly key: CryptoKey;
@@ -98,13 +107,14 @@ function collectionOf(data: VaultExport, name: BackupCollection): readonly unkno
 }
 
 /**
- * Arma el archivo con la clave y la meta de la bóveda (decisión 1: misma frase, mismo salt).
- * No deriva nada: tarda milisegundos. `today` es la fecha del nombre y de `exportedOn`.
+ * Arma el archivo (formato 2) con la DEK y la meta de la bóveda: la misma sal y la misma DEK
+ * envuelta con la frase de hoy. La copia de Face ID nunca sale. No deriva nada: tarda milisegundos.
+ * `today` es la fecha del nombre y de `exportedOn`.
  */
 export async function sealBackup(
   data: VaultExport,
   key: CryptoKey,
-  meta: VaultMeta,
+  meta: VaultMetaV2,
   today: LocalDate,
 ): Promise<File> {
   const collections: Partial<Record<BackupCollection, readonly unknown[]>> = {};
@@ -118,7 +128,7 @@ export async function sealBackup(
     exportedOn: today,
     collections: payloadCollections,
   });
-  const envelope: BackupEnvelope = {
+  const envelope: BackupEnvelopeV2 = {
     format: BACKUP_FORMAT,
     formatVersion: BACKUP_FORMAT_VERSION,
     kdf: {
@@ -127,20 +137,28 @@ export async function sealBackup(
       iterations: meta.kdf.iterations,
       salt: meta.salt,
     },
+    wrappedDek: meta.wrappedDek,
     verifier: meta.verifier,
-    payload: await encrypt(key, payload, backupAad()),
+    payload: await encrypt(key, payload, backupAad(2)),
   };
   return new File([serializeEnvelope(envelope)], backupFileName(today), { type: 'application/json' });
 }
 
+function envelopeMeta(envelope: BackupEnvelopeV1): VaultMetaV1;
+function envelopeMeta(envelope: BackupEnvelopeV2): VaultMetaV2;
 function envelopeMeta(envelope: BackupEnvelope): VaultMeta {
-  const meta: VaultMeta = {
-    id: 'vault',
-    salt: envelope.kdf.salt,
-    kdf: { name: envelope.kdf.name, hash: envelope.kdf.hash, iterations: envelope.kdf.iterations },
-    cryptoVersion: CRYPTO_VERSION,
-    verifier: envelope.verifier,
-  };
+  const kdf = { name: envelope.kdf.name, hash: envelope.kdf.hash, iterations: envelope.kdf.iterations };
+  const meta: VaultMeta =
+    envelope.formatVersion === 1
+      ? { id: 'vault', salt: envelope.kdf.salt, kdf, cryptoVersion: 1, verifier: envelope.verifier }
+      : {
+          id: 'vault',
+          salt: envelope.kdf.salt,
+          kdf,
+          cryptoVersion: 2,
+          wrappedDek: envelope.wrappedDek,
+          verifier: envelope.verifier,
+        };
   try {
     assertMetaValid(meta);
   } catch (error) {
@@ -174,26 +192,65 @@ function summarize(store: VaultStore, exportedOn: LocalDate, dataVersion: number
   };
 }
 
-/** Pasos 4 a 9 del pipeline (§3), con la clave ya derivada. No escribe en ningún almacenamiento real. */
-async function stageEnvelope(envelope: BackupEnvelope, meta: VaultMeta, key: CryptoKey): Promise<StagedBackup> {
-  // 4. La frase: distingue "no abre este backup" de "el archivo está dañado".
+/**
+ * Paso 4: el verificador. `false` (no autentica) → `WrongPassphraseError` si la clave salió de la
+ * frase; si descifra pero no coincide, el archivo está dañado.
+ */
+async function checkBackupVerifier(
+  key: CryptoKey,
+  verifier: VaultMeta['verifier'],
+  version: 1 | 2,
+  onMismatch: () => Error,
+): Promise<void> {
   let opens: boolean;
   try {
-    opens = await checkVerifier(key, meta.verifier);
+    opens = await checkVerifier(key, verifier, version);
   } catch (error) {
     throw new CorruptBackupError(error);
   }
-  if (!opens) throw new WrongPassphraseError();
+  if (!opens) throw onMismatch();
+}
 
-  // 5. El payload: con la frase correcta, si no descifra es que el archivo cambió.
-  let plain: unknown;
+/** Paso 5: el payload. Con la clave correcta, si no descifra es que el archivo cambió. */
+async function openPayload(key: CryptoKey, payload: BackupEnvelope['payload'], aad: Bytes): Promise<unknown> {
   try {
-    plain = await decrypt(key, envelope.payload, backupAad());
+    return await decrypt(key, payload, aad);
   } catch (error) {
     if (error instanceof DecryptionError) throw new CorruptBackupError(error);
     throw error;
   }
+}
 
+/** Formato 2 con la DEK ya desenvuelta: pasos 4 a 9. */
+async function stageV2(envelope: BackupEnvelopeV2, key: CryptoKey, onMismatch: () => Error): Promise<StagedBackup> {
+  const meta = envelopeMeta(envelope);
+  await checkBackupVerifier(key, meta.verifier, 2, onMismatch);
+  return stagePlain(await openPayload(key, envelope.payload, backupAad(2)), meta, key);
+}
+
+/**
+ * Formato 1 (T9): la clave de la frase abre el verificador y el payload v1, y envuelve una DEK
+ * nueva. Lo que queda en memoria ya es v2, con la misma sal y la misma frase.
+ */
+async function stageV1(envelope: BackupEnvelopeV1, passphrase: string): Promise<StagedBackup> {
+  const v1 = envelopeMeta(envelope);
+  const kek = await deriveKey(passphrase, v1.salt, v1.kdf.iterations, ['decrypt', 'wrapKey', 'unwrapKey']);
+  await checkBackupVerifier(kek, v1.verifier, 1, () => new WrongPassphraseError());
+  const plain = await openPayload(kek, envelope.payload, backupAad(1));
+  const { wrappedDek, key } = await wrapNewDek(kek);
+  const meta: VaultMetaV2 = {
+    id: 'vault',
+    salt: v1.salt,
+    kdf: v1.kdf,
+    cryptoVersion: 2,
+    wrappedDek,
+    verifier: await createVerifier(key, 2),
+  };
+  return stagePlain(plain, meta, key);
+}
+
+/** Pasos 6 a 9 del pipeline (§3), con el payload descifrado. No escribe en ningún almacenamiento real. */
+async function stagePlain(plain: unknown, meta: VaultMetaV2, key: CryptoKey): Promise<StagedBackup> {
   // 6. La forma del payload, antes de tocar cualquier almacenamiento.
   const parsed = parsePayload(plain, DATA_VERSION);
 
@@ -236,16 +293,28 @@ export async function stageBackup(file: BackupSource, passphrase: string): Promi
   const text = await file.text();
   // 2. El sobre: forma, versión y límites, antes de derivar.
   const envelope = parseEnvelope(text);
+  // 3. La clave, con la frase en NFC. En el formato 2, desenvuelve la DEK: si no puede, es la frase.
+  if (envelope.formatVersion === 1) return stageV1(envelope, passphrase);
   const meta = envelopeMeta(envelope);
-  // 3. La clave, con la frase en NFC.
-  const key = await deriveKey(passphrase, meta.salt, meta.kdf.iterations);
-  return stageEnvelope(envelope, meta, key);
+  const kek = await deriveKey(passphrase, meta.salt, meta.kdf.iterations, ['unwrapKey']);
+  let key: CryptoKey;
+  try {
+    key = await unwrapDek(envelope.wrappedDek, kek, 'frase', false);
+  } catch (error) {
+    if (error instanceof DecryptionError) throw new WrongPassphraseError();
+    throw error;
+  }
+  return stageV2(envelope, key, () => new CorruptBackupError());
 }
 
-/** El mismo pipeline sin el KDF: el verificador se chequea igual con `key`. */
+/**
+ * El mismo pipeline sin el KDF, con la DEK: lo usa `verifySealed` con un backup recién armado.
+ * Solo formato 2; el verificador se chequea igual.
+ */
 export async function stageBackupWithKey(text: string, key: CryptoKey): Promise<StagedBackup> {
   const envelope = parseEnvelope(text);
-  return stageEnvelope(envelope, envelopeMeta(envelope), key);
+  if (envelope.formatVersion === 1) throw new BackupFormatError('malformed');
+  return stageV2(envelope, key, () => new WrongPassphraseError());
 }
 
 function sortedIds(items: readonly { readonly id: string }[]): string {

@@ -860,6 +860,32 @@ button:disabled,
   gap: 0.5rem;
 }
 
+/* R2c: Ajustes */
+.settings-card {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.settings-card h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.settings-card .hint {
+  margin: 0;
+}
+
+.success {
+  margin: 0;
+  color: var(--income);
+}
+
 /* R2a: panel de acceso y ojo de la frase */
 .access {
   display: grid;
@@ -1068,8 +1094,8 @@ button.link-button:not(:disabled):active {
 
 .module-nav {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.25rem;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.15rem;
   padding: 0.25rem;
   background: var(--surface);
   border: 1px solid var(--hairline);
@@ -1081,12 +1107,13 @@ button.link-button:not(:disabled):active {
   gap: 0.15rem;
   min-width: 0;
   min-height: 3.25rem;
-  padding: 0.35rem 0.15rem;
+  padding: 0.35rem 0;
   border-radius: var(--radius-field);
   background: transparent;
   color: var(--text-secondary);
   box-shadow: none;
   font-size: 0.72rem;
+  letter-spacing: -0.01em;
   line-height: 1.1;
 }
 
@@ -1317,7 +1344,8 @@ select optgroup {
   }
 
   .history-screen,
-  .summary-screen {
+  .summary-screen,
+  .settings-screen {
     max-width: 40rem;
   }
 }

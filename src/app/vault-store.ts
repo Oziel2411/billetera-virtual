@@ -202,6 +202,23 @@ export class VaultStore {
   }
 
   /** Guarda `lastBackupOn` = `date`. Al restaurar, es el día en que se exportó el backup. */
+  /**
+   * Borra `lastBackupOn`: el aviso de backup queda vencido. Lo usa el cambio de frase, porque los
+   * backups anteriores se abren con la frase vieja (docs/PLAN-R2cd.md, decisión 2).
+   */
+  clearBackupMark(): Promise<void> {
+    return this.enqueue(async () => {
+      const current = this.settingsRecord;
+      if (current === null) throw new Error('La bóveda no está cargada.');
+      const next: VaultSettings = Object.fromEntries(
+        Object.entries(current).filter(([name]) => name !== 'lastBackupOn'),
+      ) as VaultSettings;
+      const op = await this.settings.preparePut(next);
+      await this.commit([op], (snapshot) => ({ ...snapshot, lastBackupOn: null }));
+      this.settingsRecord = next;
+    });
+  }
+
   markBackupOn(lastBackupOn: LocalDate): Promise<void> {
     return this.enqueue(async () => {
       const current = this.settingsRecord;

@@ -148,7 +148,7 @@ describe('createVault / unlockVault', () => {
       salt,
       kdf: { name: 'PBKDF2', hash: KDF_HASH, iterations: KDF_ITERATIONS },
       cryptoVersion: 1,
-      verifier: await encrypt(key, { kind: 'otra-cosa' }, aadFor('meta', 'verifier')),
+      verifier: await encrypt(key, { kind: 'otra-cosa' }, aadFor('meta', 'verifier', 1)),
     });
     await expect(unlockVault(adapter, PASSPHRASE)).rejects.toMatchObject({
       name: 'DecryptionError',

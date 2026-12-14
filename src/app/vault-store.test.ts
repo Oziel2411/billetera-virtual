@@ -120,6 +120,15 @@ class FlakyAdapter implements StorageAdapter {
   replaceVault(meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
     return this.inner.replaceVault(meta, records);
   }
+  getAllRecords(): Promise<EncryptedRecord[]> {
+    return this.inner.getAllRecords();
+  }
+  swapVault(expected: VaultMeta, meta: VaultMeta, records: readonly EncryptedRecord[]): Promise<void> {
+    return this.inner.swapVault(expected, meta, records);
+  }
+  updateMeta(expected: VaultMeta, next: VaultMeta): Promise<void> {
+    return this.inner.updateMeta(expected, next);
+  }
   close(): void {
     this.inner.close();
   }
