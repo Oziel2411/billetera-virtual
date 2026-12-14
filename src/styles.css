@@ -886,6 +886,36 @@ button:disabled,
   color: var(--income);
 }
 
+/* R2d: Face ID */
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.face-id-steps {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.face-id-steps button {
+  width: 100%;
+}
+
+.settings-card .link-button {
+  justify-self: start;
+}
+
+.access-or {
+  margin: 0;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
 /* R2a: panel de acceso y ojo de la frase */
 .access {
   display: grid;

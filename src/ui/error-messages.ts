@@ -1,6 +1,11 @@
 import {
   CorruptDataError,
+  FaceIdMismatchError,
+  FaceIdSetupInterruptedError,
   InstallGuardError,
+  PasskeyUnsupportedError,
+  PrfUnavailableError,
+  isPasskeyCancel,
   InvalidVaultError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
@@ -98,6 +103,46 @@ export function unlockErrorMessage(error: unknown): string {
     return 'La bóveda cambió en otra pestaña. Volvé a desbloquear.';
   }
   return dataErrorMessage(error) ?? 'No se pudo desbloquear. Probá de nuevo.';
+}
+
+/** Entrar con Face ID (R2d §3.2). La frase siempre queda como salida. */
+export function faceIdUnlockErrorMessage(error: unknown): string {
+  if (isPasskeyCancel(error)) {
+    return 'Cancelaste Face ID o se venció el tiempo. Probá de nuevo o entrá con la frase.';
+  }
+  if (error instanceof PrfUnavailableError || error instanceof PasskeyUnsupportedError) {
+    return 'Face ID no devolvió la clave. Entrá con la frase.';
+  }
+  if (error instanceof FaceIdMismatchError) {
+    return 'Face ID no abrió la bóveda. Entrá con la frase y volvé a activarlo en Ajustes.';
+  }
+  if (error instanceof VaultChangedError) {
+    return 'La bóveda cambió en otra pestaña. Volvé a intentar.';
+  }
+  return dataErrorMessage(error) ?? 'No se pudo entrar con Face ID. Entrá con la frase.';
+}
+
+/** Activar o desactivar Face ID (R2d §3.1 y §3.3). Si falla, no se escribió nada. */
+export function faceIdSetupErrorMessage(error: unknown): string {
+  if (isPasskeyCancel(error)) {
+    return 'Cancelaste Face ID o se venció el tiempo. Probá de nuevo.';
+  }
+  if (error instanceof PasskeyUnsupportedError) {
+    return 'Este navegador no soporta passkeys.';
+  }
+  if (error instanceof PrfUnavailableError) {
+    return 'Este iPhone no devolvió la clave de Face ID (extensión PRF). No se puede activar.';
+  }
+  if (error instanceof WrongPassphraseError) {
+    return 'La frase no es correcta.';
+  }
+  if (error instanceof FaceIdSetupInterruptedError) {
+    return 'Se cortó la activación (por ejemplo, se bloqueó la app). Empezá de nuevo.';
+  }
+  if (error instanceof VaultChangedError) {
+    return 'La bóveda cambió en otra pestaña. Bloqueá y volvé a entrar.';
+  }
+  return dataErrorMessage(error) ?? 'No se pudo cambiar Face ID. Todo sigue como antes.';
 }
 
 /** Cambiar la frase (R2c §2.6). Si falla, la frase sigue siendo la de antes. */

@@ -42,6 +42,24 @@ export class CorruptDataError extends Error {
   }
 }
 
+/** La copia de Face ID no abrió la bóveda: otra passkey, otra salida PRF o una copia dañada (R2d). */
+export class FaceIdMismatchError extends Error {
+  override readonly name = 'FaceIdMismatchError';
+
+  constructor() {
+    super('Face ID no abrió la bóveda.');
+  }
+}
+
+/** La activación de Face ID se cortó (bloqueo, cancelar o un paso fuera de orden). No se escribió nada. */
+export class FaceIdSetupInterruptedError extends Error {
+  override readonly name = 'FaceIdSetupInterruptedError';
+
+  constructor() {
+    super('Se interrumpió la activación de Face ID.');
+  }
+}
+
 /** Los datos guardados son de una versión más nueva que la que soporta la app. */
 export class UnsupportedDataVersionError extends Error {
   override readonly name = 'UnsupportedDataVersionError';

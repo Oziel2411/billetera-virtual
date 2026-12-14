@@ -4,6 +4,7 @@ import {
   KDF_HASH,
   KDF_ITERATIONS,
   MIN_KDF_ITERATIONS,
+  PRF_SALT_BYTES,
   MIN_PASSPHRASE_CODEPOINTS,
   SALT_BYTES,
   WRAPPED_DEK_BYTES,
@@ -12,6 +13,7 @@ import {
   checkVerifier,
   createVerifier,
   decrypt,
+  deriveFaceIdKek,
   deriveKey,
   encrypt,
   generateDek,
@@ -20,11 +22,12 @@ import {
   unwrapDek,
   wrapDek,
 } from '../crypto';
-import type { EncryptedPayload } from '../crypto';
+import type { Bytes, EncryptedPayload } from '../crypto';
 import { MemoryAdapter, VaultExistsError } from '../storage';
 import type { EncryptedRecord, StorageAdapter, VaultMeta, VaultMetaV1, VaultMetaV2, WriteOp } from '../storage';
 import {
   CorruptDataError,
+  FaceIdMismatchError,
   InstallGuardError,
   InvalidVaultError,
   NoVaultError,
@@ -124,7 +127,7 @@ export function assertMetaValid(meta: VaultMeta): void {
   const copy = faceId as Partial<Record<'credentialId' | 'prfSalt' | 'wrappedDek', unknown>>;
   if (
     !isBytes(copy.credentialId, 1, MAX_CREDENTIAL_ID_BYTES) ||
-    !isBytes(copy.prfSalt, 32, 32) ||
+    !isBytes(copy.prfSalt, PRF_SALT_BYTES, PRF_SALT_BYTES) ||
     !isSealed(copy.wrappedDek, WRAPPED_DEK_BYTES, WRAPPED_DEK_BYTES)
   ) {
     throw new InvalidVaultError();
@@ -281,4 +284,99 @@ export async function changePassphrase(
     kdf: { name: 'PBKDF2', hash: KDF_HASH, iterations: KDF_ITERATIONS },
     wrappedDek,
   });
+}
+
+/** Lo que necesita el panel de acceso para pedir Face ID, con la bóveda cerrada. No es secreto. */
+export interface FaceIdInfo {
+  readonly credentialId: Bytes;
+  readonly prfSalt: Bytes;
+}
+
+/** La passkey creada y la KEK que salió de su PRF (R2d §3.1, pasos 1 y 2), lista para activar. */
+export interface FaceIdEnrollment extends FaceIdInfo {
+  /** HKDF sobre la salida PRF: no extraíble, solo envuelve y desenvuelve. */
+  readonly kek: CryptoKey;
+}
+
+async function currentMetaV2(adapter: StorageAdapter): Promise<VaultMetaV2> {
+  const meta = await adapter.getMeta();
+  if (meta === undefined) throw new NoVaultError();
+  assertMetaValid(meta);
+  if (meta.cryptoVersion !== 2) throw new InvalidVaultError();
+  return meta;
+}
+
+/** `null` si Face ID no está activado (o la bóveda es v1, que todavía no se migró). */
+export async function readFaceIdInfo(adapter: StorageAdapter): Promise<FaceIdInfo | null> {
+  const meta = await adapter.getMeta();
+  if (meta === undefined || meta.cryptoVersion !== 2 || meta.faceId === undefined) return null;
+  assertMetaValid(meta);
+  return { credentialId: meta.faceId.credentialId, prfSalt: meta.faceId.prfSalt };
+}
+
+/**
+ * Activa Face ID (R2d §3.1, paso 3): la frase desenvuelve la DEK (extraíble solo acá) y la KEK de
+ * Face ID la envuelve en una segunda copia. Antes de escribir, comprueba que esa copia abra.
+ */
+export async function enableFaceId(
+  adapter: StorageAdapter,
+  passphrase: string,
+  enrollment: FaceIdEnrollment,
+): Promise<void> {
+  if (enrollment.prfSalt.length !== PRF_SALT_BYTES || enrollment.credentialId.length === 0) {
+    throw new InvalidVaultError();
+  }
+  const meta = await currentMetaV2(adapter);
+  const dek = await openWithPassphrase(meta, passphrase, true);
+  const wrappedDek = await wrapDek(dek, enrollment.kek, 'faceid');
+  await assertDekMatches(meta, await unwrapDek(wrappedDek, enrollment.kek, 'faceid', false));
+  const next: VaultMetaV2 = {
+    ...meta,
+    faceId: { credentialId: enrollment.credentialId, prfSalt: enrollment.prfSalt, wrappedDek },
+  };
+  assertMetaValid(next);
+  await adapter.updateMeta(meta, next);
+}
+
+/**
+ * Entra con la salida PRF de Face ID (§3.2). `FaceIdMismatchError` si la passkey no es la activada
+ * o la copia no desenvuelve; `InvalidVaultError` si desenvuelve pero no abre el verificador.
+ */
+export async function unlockVaultWithFaceId(
+  adapter: StorageAdapter,
+  prfOutput: Bytes,
+  credentialId: Bytes,
+): Promise<CryptoKey> {
+  const meta = await currentMetaV2(adapter);
+  const faceId = meta.faceId;
+  if (faceId === undefined || !sameBytes(faceId.credentialId, credentialId)) throw new FaceIdMismatchError();
+  const kek = await deriveFaceIdKek(prfOutput);
+  let key: CryptoKey;
+  try {
+    key = await unwrapDek(faceId.wrappedDek, kek, 'faceid', false);
+  } catch (error) {
+    if (error instanceof DecryptionError) throw new FaceIdMismatchError();
+    throw error;
+  }
+  await assertDekMatches(meta, key);
+  return key;
+}
+
+/** Desactiva Face ID (§3.3): borra la copia. No pide la frase (decisión 4). */
+export async function disableFaceId(adapter: StorageAdapter): Promise<void> {
+  const meta = await currentMetaV2(adapter);
+  if (meta.faceId === undefined) return;
+  const next: VaultMetaV2 = {
+    id: meta.id,
+    salt: meta.salt,
+    kdf: meta.kdf,
+    cryptoVersion: 2,
+    wrappedDek: meta.wrappedDek,
+    verifier: meta.verifier,
+  };
+  await adapter.updateMeta(meta, next);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }

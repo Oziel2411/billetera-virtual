@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FaceIdMismatchError,
+  FaceIdSetupInterruptedError,
   InstallGuardError,
   InvalidVaultError,
+  PrfUnavailableError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from '../app';
@@ -22,6 +25,8 @@ import {
   cardErrorMessage,
   draftErrorMessage,
   exportErrorMessage,
+  faceIdSetupErrorMessage,
+  faceIdUnlockErrorMessage,
   passphraseChangeErrorMessage,
   paymentErrorMessage,
   transactionErrorMessage,
@@ -202,5 +207,26 @@ describe('R2c: cambiar la frase y la bóveda cambiada', () => {
     expect(passphraseChangeErrorMessage(new InvalidVaultError())).toMatch(/dañados/);
     const generic = passphraseChangeErrorMessage(new Error('falló con 123456'));
     expect(generic).toBe('No se pudo cambiar la frase. Sigue siendo la de antes.');
+  });
+});
+
+describe('R2d: Face ID', () => {
+  it('faceIdUnlockErrorMessage', () => {
+    expect(faceIdUnlockErrorMessage(new DOMException('x', 'NotAllowedError'))).toMatch(/^Cancelaste Face ID/);
+    expect(faceIdUnlockErrorMessage(new PrfUnavailableError())).toBe('Face ID no devolvió la clave. Entrá con la frase.');
+    expect(faceIdUnlockErrorMessage(new FaceIdMismatchError())).toMatch(/volvé a activarlo/);
+    expect(faceIdUnlockErrorMessage(new Error('falló con 123456'))).toBe(
+      'No se pudo entrar con Face ID. Entrá con la frase.',
+    );
+  });
+
+  it('faceIdSetupErrorMessage', () => {
+    expect(faceIdSetupErrorMessage(new DOMException('x', 'NotAllowedError'))).toMatch(/^Cancelaste Face ID/);
+    expect(faceIdSetupErrorMessage(new PrfUnavailableError())).toMatch(/PRF/);
+    expect(faceIdSetupErrorMessage(new WrongPassphraseError())).toBe('La frase no es correcta.');
+    expect(faceIdSetupErrorMessage(new FaceIdSetupInterruptedError())).toMatch(/Empezá de nuevo/);
+    expect(faceIdSetupErrorMessage(new Error('falló con 123456'))).toBe(
+      'No se pudo cambiar Face ID. Todo sigue como antes.',
+    );
   });
 });

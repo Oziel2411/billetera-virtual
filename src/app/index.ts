@@ -2,6 +2,8 @@ export { SessionProvider, useSession } from './session';
 export type { Session, SessionStatus } from './session';
 export {
   CorruptDataError,
+  FaceIdMismatchError,
+  FaceIdSetupInterruptedError,
   InstallGuardError,
   InvalidVaultError,
   NoVaultError,
@@ -9,6 +11,9 @@ export {
   WrongPassphraseError,
 } from './errors';
 export { useVault } from './use-vault';
+export { PasskeyUnsupportedError, PrfUnavailableError, isPasskeyCancel } from './passkey-errors';
+export { passkeysSupported } from './passkey';
+export type { FaceIdStep } from './session';
 export { DATA_VERSION, VaultStore } from './vault-store';
 export type { VaultExport, VaultSettings, VaultSnapshot } from './vault-store';
 export { backupReminder } from './backup';

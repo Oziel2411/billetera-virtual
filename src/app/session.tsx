@@ -1,18 +1,37 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { RestoreFailedError } from '../backup';
+import { deriveFaceIdKek } from '../crypto';
+import type { Bytes } from '../crypto';
 import { isRecord, todayIn } from '../domain';
 import type { LocalDate } from '../domain';
 import { DexieAdapter, VaultExistsError } from '../storage';
 import { restoredBackupDate, sealBackup, stageBackup as stageBackupFile, verifySealed } from './backup';
 import type { BackupSource, DeviceState, PreparedBackup, StagedBackup, StagedSummary } from './backup';
-import { InstallGuardError, InvalidVaultError, NoVaultError } from './errors';
+import {
+  FaceIdMismatchError,
+  FaceIdSetupInterruptedError,
+  InstallGuardError,
+  InvalidVaultError,
+  NoVaultError,
+} from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
 import type { InstallContext } from './install-guard';
 import { requestPersistence } from './persist';
 import type { PersistenceResult } from './persist';
 import { useAutoLock } from './use-auto-lock';
-import { changePassphrase as changeVaultPassphrase, createVault, restoreVault, unlockVault } from './vault';
+import { createPasskey, newPrfSalt, readPrf } from './passkey';
+import {
+  changePassphrase as changeVaultPassphrase,
+  createVault,
+  disableFaceId as disableVaultFaceId,
+  enableFaceId,
+  readFaceIdInfo,
+  restoreVault,
+  unlockVault,
+  unlockVaultWithFaceId,
+} from './vault';
+import type { FaceIdInfo } from './vault';
 import { VaultStore } from './vault-store';
 
 export type SessionStatus =
@@ -24,6 +43,17 @@ export type SessionStatus =
   /** Reemplazando la bóveda abierta por un backup: el store viejo ya se descartó. */
   | 'restoring'
   | 'storage-unavailable';
+
+/** La activación de Face ID por pasos (R2d §3.1): crear la passkey, confirmarla, y la frase. */
+export type FaceIdStep = 'idle' | 'created' | 'confirmed';
+
+/** Lo que dura una activación, solo en memoria: la KEK de Face ID nunca sale de acá. */
+interface Enrollment {
+  readonly epoch: number;
+  readonly credentialId: Bytes;
+  readonly prfSalt: Bytes;
+  readonly kek: CryptoKey | null;
+}
 
 export interface Session {
   readonly status: SessionStatus;
@@ -44,6 +74,23 @@ export interface Session {
    * aviso de backup y bloquea las otras pestañas.
    */
   readonly changePassphrase: (current: string, next: string) => Promise<void>;
+  /** Face ID está activado en este dispositivo (se sabe con la bóveda cerrada). */
+  readonly faceIdEnabled: boolean;
+  /**
+   * Entrar con Face ID. Llamala directo en el toque, sin ningún `await` antes: lo primero que hace
+   * es el pedido de WebAuthn (T13).
+   */
+  readonly unlockWithFaceId: () => Promise<void>;
+  readonly faceIdStep: FaceIdStep;
+  /** Paso 1: crear la passkey. En el toque, como `unlockWithFaceId`. */
+  readonly faceIdCreate: () => Promise<void>;
+  /** Paso 2: confirmar con Face ID y derivar la KEK. En el toque. */
+  readonly faceIdConfirm: () => Promise<void>;
+  /** Paso 3: con la frase, guarda la copia de la DEK para Face ID. */
+  readonly faceIdActivate: (passphrase: string) => Promise<void>;
+  readonly faceIdCancel: () => void;
+  /** Borra la copia de Face ID. No pide la frase (decisión 4). */
+  readonly disableFaceId: () => Promise<void>;
   /** Arma y verifica un backup de la bóveda abierta. El `File` solo tiene datos cifrados. */
   readonly exportBackup: () => Promise<PreparedBackup>;
   /** Guarda `lastBackupOn` = hoy. Si la app se bloqueó mientras tanto, no hace nada. Nunca lanza. */
@@ -112,11 +159,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const stagedRef = useRef<StagedBackup | null>(null);
   const [staged, setStaged] = useState(false);
   const [migrating, setMigrating] = useState(false);
+  // Face ID: lo que pide el panel de acceso (no es secreto) y la activación en curso.
+  const faceIdRef = useRef<FaceIdInfo | null>(null);
+  const [faceIdEnabled, setFaceIdEnabled] = useState(false);
+  const enrollmentRef = useRef<Enrollment | null>(null);
+  const [faceIdStep, setFaceIdStep] = useState<FaceIdStep>('idle');
   /** Sube con cada descarte: un staging que termina después ya no vale. */
   const stagingGenRef = useRef(0);
   /** Sube con cada bloqueo: una restauración que termina después no abre la bóveda. */
   const lockEpochRef = useRef(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
+
+  /** Vuelve a leer de la meta si Face ID está activado. Nunca lanza: ante la duda, no lo ofrece. */
+  const refreshFaceId = useCallback(async () => {
+    let info: FaceIdInfo | null;
+    try {
+      info = await readFaceIdInfo(adapter);
+    } catch {
+      info = null;
+    }
+    faceIdRef.current = info;
+    setFaceIdEnabled(info !== null);
+  }, [adapter]);
+
+  const discardEnrollment = useCallback(() => {
+    enrollmentRef.current = null;
+    setFaceIdStep('idle');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -125,6 +194,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .then((meta) => {
         if (cancelled) return;
         if (meta !== undefined) {
+          void refreshFaceId();
           setStatus('locked');
         } else {
           setStatus(canCreateVault(currentInstallContext()) ? 'setup' : 'install-required');
@@ -136,7 +206,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [adapter]);
+  }, [adapter, refreshFaceId]);
 
   const discardStagedBackup = useCallback(() => {
     stagingGenRef.current += 1;
@@ -203,9 +273,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     keyRef.current = null;
     storeRef.current = null; // el snapshot vive en el store: se descarta con él
     discardStagedBackup();
+    discardEnrollment();
     setCarriedError(null);
     setStatus('locked');
-  }, [discardStagedBackup]);
+  }, [discardStagedBackup, discardEnrollment]);
 
   /**
    * Auto-bloqueo: descarta el staging (y su clave). Con la bóveda abierta, bloquea como siempre;
@@ -223,9 +294,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     keyRef.current = null;
     storeRef.current = null;
     discardStagedBackup();
+    discardEnrollment();
+    void refreshFaceId();
     setCarriedError(null);
     setStatus((current) => (current === 'checking' || current === 'storage-unavailable' ? current : 'locked'));
-  }, [discardStagedBackup]);
+  }, [discardStagedBackup, discardEnrollment, refreshFaceId]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -267,6 +340,77 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     [adapter],
   );
+
+  const unlockWithFaceId = useCallback(async (): Promise<void> => {
+    const info = faceIdRef.current;
+    if (info === null) throw new FaceIdMismatchError();
+    // Lo primero: el pedido de WebAuthn, dentro del toque.
+    const prf = await readPrf(info.credentialId, info.prfSalt);
+    let key: CryptoKey;
+    try {
+      key = await unlockVaultWithFaceId(adapter, prf, info.credentialId);
+    } finally {
+      prf.fill(0);
+    }
+    setCarriedError(null);
+    await open(key);
+  }, [adapter, open]);
+
+  /** La activación sigue viva: la misma época de bloqueo y la bóveda abierta. */
+  const currentEnrollment = useCallback((expected: Enrollment | null): Enrollment => {
+    const current = enrollmentRef.current;
+    if (current === null || current !== expected || current.epoch !== lockEpochRef.current || storeRef.current === null) {
+      throw new FaceIdSetupInterruptedError();
+    }
+    return current;
+  }, []);
+
+  const faceIdCreate = useCallback(async (): Promise<void> => {
+    const epoch = lockEpochRef.current;
+    const credentialId = await createPasskey();
+    if (epoch !== lockEpochRef.current || storeRef.current === null) throw new FaceIdSetupInterruptedError();
+    enrollmentRef.current = { epoch, credentialId, prfSalt: newPrfSalt(), kek: null };
+    setFaceIdStep('created');
+  }, []);
+
+  const faceIdConfirm = useCallback(async (): Promise<void> => {
+    const enrollment = enrollmentRef.current;
+    if (enrollment === null) throw new FaceIdSetupInterruptedError();
+    const prf = await readPrf(enrollment.credentialId, enrollment.prfSalt);
+    let kek: CryptoKey;
+    try {
+      kek = await deriveFaceIdKek(prf);
+    } finally {
+      prf.fill(0);
+    }
+    currentEnrollment(enrollment);
+    enrollmentRef.current = { ...enrollment, kek };
+    setFaceIdStep('confirmed');
+  }, [currentEnrollment]);
+
+  const faceIdActivate = useCallback(
+    async (passphrase: string): Promise<void> => {
+      const enrollment = currentEnrollment(enrollmentRef.current);
+      const kek = enrollment.kek;
+      if (kek === null) throw new FaceIdSetupInterruptedError();
+      await enableFaceId(adapter, passphrase, {
+        credentialId: enrollment.credentialId,
+        prfSalt: enrollment.prfSalt,
+        kek,
+      });
+      discardEnrollment();
+      channelRef.current?.postMessage(VAULT_REPLACED);
+      await refreshFaceId();
+    },
+    [adapter, currentEnrollment, discardEnrollment, refreshFaceId],
+  );
+
+  const disableFaceId = useCallback(async (): Promise<void> => {
+    if (storeRef.current === null) throw new NoVaultError();
+    await disableVaultFaceId(adapter);
+    channelRef.current?.postMessage(VAULT_REPLACED);
+    await refreshFaceId();
+  }, [adapter, refreshFaceId]);
 
   const markBackupShared = useCallback(async (): Promise<void> => {
     const store = storeRef.current;
@@ -329,6 +473,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
       channelRef.current?.postMessage(VAULT_REPLACED);
+      // El backup no trae la copia de Face ID: restaurar la apaga (decisión 4).
+      void refreshFaceId();
       // Ahora hay una bóveda: si algo falla de acá en adelante, la pantalla es la de desbloqueo.
       // 'restoring' en el mismo paso que el descarte: Setup o Desbloqueo no reaparecen mientras se
       // abre la bóveda nueva, y un error de carga llega a un desbloqueo recién montado.
@@ -347,7 +493,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [adapter, discardStagedBackup, open],
+    [adapter, discardStagedBackup, open, refreshFaceId],
   );
 
   const getStore = useCallback(() => storeRef.current, []);
@@ -366,6 +512,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       unlock,
       lock,
       changePassphrase,
+      faceIdEnabled,
+      unlockWithFaceId,
+      faceIdStep,
+      faceIdCreate,
+      faceIdConfirm,
+      faceIdActivate,
+      faceIdCancel: discardEnrollment,
+      disableFaceId,
       exportBackup,
       markBackupShared,
       stageBackup,
@@ -383,6 +537,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       unlock,
       lock,
       changePassphrase,
+      faceIdEnabled,
+      unlockWithFaceId,
+      faceIdStep,
+      faceIdCreate,
+      faceIdConfirm,
+      faceIdActivate,
+      discardEnrollment,
+      disableFaceId,
       exportBackup,
       markBackupShared,
       stageBackup,
