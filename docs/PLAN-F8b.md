@@ -12,6 +12,16 @@
 > Estado al 15/12/2026:
 > - **Base:** `main` en `bb42f56` (F0–F5, F7, F8a, F9, R1 y R2).
 > - **Decisiones: pendientes de aprobación.** El código se escribe recién con el OK del usuario.
+>
+> **Qué cambia respecto del diseño aprobado el 10/12** (`PLAN-F8.md` §3, "Modo consulta (F8b)"), porque se escribió antes de R1, R2, F4c, F5, F7 y F9:
+> - **Sin el paso del resumen** ni `viewStagedBackup`: el archivo y la frase, y entra directo (decisión 2).
+> - **Una pantalla propia** (`ViewerScreen`) que no recibe el store, en lugar de una prop `readOnly` en Home (decisión 4). Home ya no es "la lista y la carga": desde R1 es el menú de seis módulos.
+> - **El store en solo lectura no es el del staging:** ese `load()` escribe la migración. Se arma uno nuevo con los registros validados (§1.1).
+> - **El estado va en un ref aparte** (`viewRef`), no en `storeRef`: varias funciones de R2 (frase y Face ID) escriben en la meta del dispositivo si ven un store (§1.2).
+> - **El encabezado:** "Backup del mar 2 dic" con "Solo lectura · no se guarda nada en este dispositivo", en lugar de "Backup del mar 2 dic · solo lectura" (decisión 5).
+> - **El botón se llama "Ver un backup"**, en lugar de "Abrir un backup en modo consulta" (decisiones 1 y 9).
+> - **Una cuarta entrada**, desde "Almacenamiento no disponible" (decisión 1).
+> - **Con la pestaña oculta, se cierra a los 5 minutos** y no al minuto (decisión 7).
 
 ---
 
@@ -30,7 +40,7 @@ Cada una trae una propuesta, alternativas y el porqué. Las que tocan lo que se 
 | 7 | Auto-bloqueo | **Se cierra solo, como la app:** a los **5 minutos sin uso**. Con la pestaña oculta, a los **5 minutos** (y no al minuto, como la bóveda). Al cerrarse, la pantalla a la que volvés dice **"Se cerró el backup después de 5 minutos sin uso."** | (b) Oculta, al minuto, igual que la bóveda. (c) Sin auto-bloqueo: es solo lectura | En la PC, el uso típico es comparar con otra pestaña (el home banking, un resumen en PDF). Al minuto, cada vuelta pide elegir el archivo y tipear la frase de nuevo. Los 5 minutos sin uso siguen valiendo, oculta o no. (c), no: hay datos descifrados en memoria, y la PC puede no ser solo tuya. El aviso explica por qué volviste a la pantalla de instalación |
 | 8 | Face ID | **No aplica.** La consulta se abre solo con la frase del backup: el backup no trae la copia de Face ID (`PLAN-R2cd.md`, decisión 4). Abrir y cerrar un backup **no cambia** el Face ID del dispositivo, y Ajustes no se ve | (b) Ofrecer "Ver con Face ID" si la bóveda del dispositivo tiene la misma DEK | (b) mezclaría la bóveda del dispositivo con un archivo que puede ser de otra bóveda, o de otra frase. La frase del backup es la que lo abre en cualquier lado, y es lo que querés probar |
 | 9 | La pantalla de instalación en la PC | **Queda igual para el iPhone**, y abajo se agrega una sección:<br>**"¿Estás en la compu?"**<br>"Podés ver un backup sin instalar nada. Se abre en solo lectura y no se guarda nada."<br>con el botón **Ver un backup**. Sin detectar si es una PC | (b) A partir de 768px de ancho, la sección va primero (solo con CSS). (c) Detectar la PC por el navegador y mostrar solo esa parte | No hay una forma confiable de saber si es una PC, y en el iPhone (en Safari, sin instalar) ver un backup tampoco escribe nada: no molesta. (b) es una mejora barata si te parece que en la PC tiene que estar arriba. (c) se equivoca con tablets y con navegadores que mienten el agente |
-| 10 | Un backup de una versión más nueva que la app | **Se rechaza, como al restaurar** (falla cerrada), con un mensaje que dice qué hacer en una pestaña: **"Este backup es de una versión más nueva de la app. Recargá la página y probá de nuevo."** En el iPhone (Creá tu bóveda o Desbloqueo), el mensaje de hoy: "…Actualizala y probá de nuevo." | (b) Mostrar lo que se entienda e ignorar lo nuevo | Un dato nuevo puede cambiar el sentido de uno viejo, y los parsers rechazan lo que no conocen. Es la regla de `dataVersion` de toda la app. En una pestaña de la PC, la versión vieja sale del caché del service worker: recargar la trae nueva. **Va a pasar de verdad apenas salga F6** (`dataVersion` 7), con la PC todavía en la versión anterior |
+| 10 | Un backup de una versión más nueva que la app | **Se rechaza, como al restaurar** (falla cerrada). En una pestaña (`detectStandalone` da `false`), el mensaje dice qué hacer: **"Este backup es de una versión más nueva de la app. Tocá «Actualizar» en el aviso de versión nueva (si no aparece, recargá la página) y probá de nuevo."** En la app instalada, el mensaje de hoy: "…Actualizala y probá de nuevo." | (b) Mostrar lo que se entienda e ignorar lo nuevo. (c) Un solo mensaje para los dos casos | Un dato nuevo puede cambiar el sentido de uno viejo, y los parsers rechazan lo que no conocen. Es la regla de `dataVersion` de toda la app. **Recargar solo no alcanza:** el service worker se registra en modo `prompt` (`vite.config.ts`), así que la versión nueva espera hasta que tocás «Actualizar» en el aviso (`UpdatePrompt`). Recargar sirve para que el aviso aparezca. **Va a pasar de verdad apenas salga F6** (`dataVersion` 7), con la PC todavía en la versión anterior |
 | 11 | Cerrar | **Cerrar descarta todo** (el store, la clave y los datos) y **vuelve a la pantalla que corresponde al dispositivo**, mirándolo de nuevo: Instalá la app, Creá tu bóveda o Desbloqueo. Recargar la página da lo mismo | (b) Volver a la pantalla desde la que entraste | Mirar el dispositivo de nuevo es lo seguro: si mientras mirabas el backup otra pestaña creó o restauró una bóveda, la pantalla vieja ya no sería la correcta. En la práctica es la misma pantalla de antes |
 
 ---
@@ -80,7 +90,7 @@ constructor(adapter: StorageAdapter, key: CryptoKey, options: VaultStoreOptions 
 - **`useViewedBackup()`** (nuevo, `src/app/use-viewer.ts`): devuelve `{ snapshot, exportedOn }` con `useSyncExternalStore`, **sin el store**. La UI de la consulta no tiene cómo llamar a una escritura. `useVault` y `getStore` no cambian: con `'viewing'`, `getStore` sigue dando `null`.
 - **`closeViewing()`:** vacía `viewRef`, sube `lockEpochRef` y vuelve a mirar el dispositivo con la misma función del arranque, extraída como `checkDevice()`: meta → `'locked'`, sin meta → `'setup'` o `'install-required'`, error → `'storage-unavailable'` (decisión 11).
 - **Auto-bloqueo:** `useAutoLock` corre también en `'viewing'`, con 5 minutos oculta (decisión 7: `AutoLockPolicy` ya acepta `backgroundMs`, y `useAutoLock` pasa a recibir las opciones). Al dispararse, `closeViewing()` y el aviso de la decisión 7.
-- **`lock()`** no se usa en la consulta (el botón es Cerrar). Si algo lo llamara, también vacía `viewRef`.
+- **`lock()`** no se usa en la consulta (el botón es Cerrar). Si algo lo llamara en `'viewing'`, hace `closeViewing()`: pasar a `'locked'` sin mirar dejaría un desbloqueo en un dispositivo sin bóveda.
 - **Otra pestaña restauró** (`BroadcastChannel`): en `'viewing'`, el aviso no cierra la consulta, porque lo que se ve no depende del dispositivo. Cerrar vuelve a mirar el dispositivo igual. Hoy `onVaultReplaced` pasa a `'locked'` sin mirar: dejaría `viewRef` lleno y una pantalla equivocada.
 - La pestaña de la consulta **no manda** ningún aviso por el canal.
 
@@ -114,7 +124,7 @@ Qué cambia en cada pantalla con `store === null`:
 | Almacenamiento no disponible | "Igual podés ver un backup: no hace falta guardar nada." / **Ver un backup** |
 | El flujo | Título "Ver un backup", "Archivo del backup", "Frase del backup", **Abrir el backup** / Cancelar |
 | Auto-bloqueo | "Se cerró el backup después de 5 minutos sin uso." |
-| Versión más nueva, en una pestaña | "Este backup es de una versión más nueva de la app. Recargá la página y probá de nuevo." |
+| Versión más nueva, en una pestaña | "Este backup es de una versión más nueva de la app. Tocá «Actualizar» en el aviso de versión nueva (si no aparece, recargá la página) y probá de nuevo." |
 | `ReadOnlyVaultError` | "Estás viendo un backup: no se puede modificar." (no debería verse nunca) |
 
 Las fechas, con `formatDayLabel` de `src/domain/dates.ts`. Sin `style=` inline.
@@ -165,7 +175,8 @@ El pipeline de validación (`stageBackup`) es el mismo, con falla cerrada: frase
 | `src/ui/App.tsx` | `'viewing'` y `StorageUnavailableScreen` | No |
 | `src/ui/OpenBackupFlow.tsx` | `mode: 'view'` | No |
 | `src/ui/InstallScreen.tsx`, `SetupScreen.tsx`, `UnlockScreen.tsx` | Las entradas | No |
-| `src/ui/HistoryScreen.tsx`, `MonthList.tsx`, `CardsScreen.tsx` | `store: VaultStore \| null` | No, salvo que F6 muestre objetivos en Tarjetas o en el Historial |
+| `src/ui/HistoryScreen.tsx` | `store: VaultStore \| null` e `initialMonth` (decisión 6) | No, salvo que F6 muestre objetivos en el Historial |
+| `src/ui/MonthList.tsx`, `CardsScreen.tsx` | `store: VaultStore \| null` (en `MonthList`, `deleting` y `onEdit` opcionales) | No, salvo que F6 muestre objetivos en Tarjetas |
 | `src/ui/SummaryScreen.tsx` | `initialMonth` | **Posible:** `PLAN-F7.md` dejó afuera "el avance de objetivos, que depende de F6" |
 | `src/ui/error-messages.ts` | `ReadOnlyVaultError` y el mensaje de la versión más nueva en una pestaña | Probablemente: mensajes nuevos |
 | `src/styles.css` | Las clases del encabezado y de la sección de la PC | **Sí:** choque esperable al final del archivo |
@@ -194,7 +205,7 @@ Supuesto, porque F6 todavía no tiene plan: sube `dataVersion` a 7, agrega una c
 **`src/app/read-only.test.ts` (nuevo):**
 1. **Ninguna escritura llega al adapter.**
    - Se carga un store con datos (cuentas, una tarjeta con un pago, movimientos, una regla) y después se crea otro, con `readOnly`, sobre un adapter **espía**: sus métodos de escritura (`transaction`, `put`, `delete`, `initMeta`, `replaceVault`, `swapVault` y `updateMeta`) cuentan las llamadas y lanzan.
-   - Se recorren **todos** los métodos de `VaultStore.prototype` contra una **lista explícita de lecturas** (`load`, `exportData`, `whenIdle`, `getSnapshot`, `subscribe` y las privadas que solo leen). Cada uno de los demás, llamado con argumentos de relleno, da `ReadOnlyVaultError`.
+   - Se recorren **todos** los métodos de `VaultStore.prototype` contra una **lista explícita de lecturas**: `constructor`, `load`, `exportData`, `whenIdle`, `enqueueRead` y las privadas que no escriben (`loadAll`, `emit`, y `seedIfNeeded`, que con `settings` presente no hace nada y sin él pasa por `persist`: lo cubre el test 4). `getSnapshot` y `subscribe` no están en el prototipo: son propiedades de la instancia. Cada uno de los demás, llamado con argumentos de relleno, da `ReadOnlyVaultError` (síncrono o como promesa rechazada).
    - Al final: **0 llamadas** de escritura al espía, el snapshot es el mismo objeto y ningún suscriptor recibió un aviso.
    - Un método nuevo que no esté en la lista de lecturas tiene que lanzar: así, el test cubre solo los de F6.
 2. La guardia corre **antes** de validar: `createTransaction` con datos inválidos da `ReadOnlyVaultError`, no `ValidationError`.
