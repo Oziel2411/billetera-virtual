@@ -17,6 +17,7 @@ const snapshot: VaultSnapshot = {
   cardPayments: [],
   importRows: [],
   recurringRules: [],
+  goals: [],
   lastBackupOn: null,
 };
 

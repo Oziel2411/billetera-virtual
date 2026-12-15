@@ -9,6 +9,9 @@ import type {
   CardPayment,
   Category,
   CategoryInput,
+  Goal,
+  GoalInput,
+  GoalMovementInput,
   ImportDecision,
   ImportRow,
   LocalDate,
@@ -27,8 +30,9 @@ import { CorruptDataError, ImportBatchError, UnsupportedDataVersionError } from 
 /**
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
  * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
+ * 7: objetivos de ahorro, `goals` (F6).
  */
-export const DATA_VERSION = 6;
+export const DATA_VERSION = 7;
 
 /** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
 export interface ConfirmOccurrenceInput {
@@ -90,6 +94,8 @@ export interface VaultSnapshot {
   readonly importRows: readonly ImportRow[];
   /** Reglas recurrentes (F5). El nombre es el de la colección: lo exige el backup. */
   readonly recurringRules: readonly RecurringRule[];
+  /** Objetivos de ahorro, con sus aportes y retiros (F6). El nombre es el de la colección: lo exige el backup. */
+  readonly goals: readonly Goal[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
 }
@@ -112,6 +118,7 @@ export interface VaultExport {
   readonly cardPayments: readonly CardPayment[];
   readonly importRows: readonly ImportRow[];
   readonly recurringRules: readonly RecurringRule[];
+  readonly goals: readonly Goal[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
@@ -138,6 +145,7 @@ const EMPTY: VaultSnapshot = {
   cardPayments: [],
   importRows: [],
   recurringRules: [],
+  goals: [],
   lastBackupOn: null,
 };
 
@@ -182,6 +190,7 @@ export class VaultStore {
   private readonly cardPayments: EncryptedRepo<CardPayment>;
   private readonly importRows: EncryptedRepo<ImportRow>;
   private readonly recurringRules: EncryptedRepo<RecurringRule>;
+  private readonly goals: EncryptedRepo<Goal>;
   private readonly settings: EncryptedRepo<VaultSettings>;
 
   constructor(
@@ -195,6 +204,7 @@ export class VaultStore {
     this.cardPayments = new EncryptedRepo(adapter, key, 'cardPayments', domain.parsePayment);
     this.importRows = new EncryptedRepo(adapter, key, 'importRows', domain.parseImportRow);
     this.recurringRules = new EncryptedRepo(adapter, key, 'recurringRules', domain.parseRule);
+    this.goals = new EncryptedRepo(adapter, key, 'goals', domain.parseGoal);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -235,6 +245,9 @@ export class VaultStore {
     const recurringRules = await this.loadAll('recurringRules', this.recurringRules);
     // Invariante: no hay reglas recurrentes en una bóveda anterior a la versión 6 (F5).
     if (settings.dataVersion < 6 && recurringRules.length > 0) throw new CorruptDataError('recurringRules');
+    const goals = await this.loadAll('goals', this.goals);
+    // Invariante: no hay objetivos en una bóveda anterior a la versión 7 (F6).
+    if (settings.dataVersion < 7 && goals.length > 0) throw new CorruptDataError('goals');
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -255,6 +268,7 @@ export class VaultStore {
       cardPayments,
       importRows,
       recurringRules,
+      goals,
       lastBackupOn: settings.lastBackupOn ?? null,
     };
     this.emit();
@@ -269,7 +283,8 @@ export class VaultStore {
     return this.enqueue(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules } = this.snapshot;
+      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules, goals } =
+        this.snapshot;
       return Promise.resolve({
         settings,
         accounts,
@@ -279,6 +294,7 @@ export class VaultStore {
         cardPayments,
         importRows,
         recurringRules,
+        goals,
       });
     });
   }
@@ -787,10 +803,78 @@ export class VaultStore {
     );
   }
 
+  /**
+   * Un objetivo nuevo (docs/PLAN-F6.md). Con `initialMinor` > 0 ("Ya tenés ahorrado"), en la misma
+   * escritura lleva un aporte fechado el último día del mes anterior: cuenta como lo de antes.
+   */
+  createGoal(input: GoalInput, initialMinor: number, now: Date): Promise<Goal> {
+    return this.enqueue(async () => {
+      const today = domain.todayIn(now);
+      let goal = domain.createGoal(newId(), input, this.snapshot.goals, today);
+      if (initialMinor !== 0) {
+        goal = domain.addMovement(
+          goal,
+          newId(),
+          { kind: 'deposit', amountMinor: initialMinor, date: domain.initialDepositDate(today), note: domain.INITIAL_NOTE },
+          today,
+        );
+      }
+      const op = await this.goals.preparePut(goal);
+      await this.commit([op], (s) => ({ ...s, goals: [...s.goals, goal] }));
+      return goal;
+    });
+  }
+
+  updateGoal(id: string, input: GoalInput, now: Date): Promise<Goal> {
+    return this.enqueue(async () =>
+      this.saveGoal(
+        domain.updateGoal(findOrThrow(this.snapshot.goals, id), input, this.snapshot.goals, domain.todayIn(now)),
+      ),
+    );
+  }
+
+  /** "Terminar" (decisión 6). */
+  archiveGoal(id: string): Promise<Goal> {
+    return this.enqueue(async () => this.saveGoal(domain.archiveGoal(findOrThrow(this.snapshot.goals, id))));
+  }
+
+  unarchiveGoal(id: string): Promise<Goal> {
+    return this.enqueue(async () =>
+      this.saveGoal(domain.unarchiveGoal(findOrThrow(this.snapshot.goals, id), this.snapshot.goals)),
+    );
+  }
+
+  /** Borra el objetivo con sus movimientos: un solo registro, así que es atómico. */
+  deleteGoal(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.goals, id);
+      await this.commit([this.goals.prepareDelete(id)], (s) => ({ ...s, goals: removeById(s.goals, id) }));
+    });
+  }
+
+  /** Un aporte o un retiro (decisión 7). */
+  addGoalMovement(goalId: string, input: GoalMovementInput, now: Date): Promise<Goal> {
+    return this.enqueue(async () =>
+      this.saveGoal(domain.addMovement(findOrThrow(this.snapshot.goals, goalId), newId(), input, domain.todayIn(now))),
+    );
+  }
+
+  deleteGoalMovement(goalId: string, movementId: string): Promise<Goal> {
+    return this.enqueue(async () =>
+      this.saveGoal(domain.removeMovement(findOrThrow(this.snapshot.goals, goalId), movementId)),
+    );
+  }
+
   private async saveRule(rule: RecurringRule): Promise<RecurringRule> {
     const op = await this.recurringRules.preparePut(rule);
     await this.commit([op], (s) => ({ ...s, recurringRules: replaceById(s.recurringRules, rule) }));
     return rule;
+  }
+
+  private async saveGoal(goal: Goal): Promise<Goal> {
+    const op = await this.goals.preparePut(goal);
+    await this.commit([op], (s) => ({ ...s, goals: replaceById(s.goals, goal) }));
+    return goal;
   }
 
   private async saveCard(card: Card): Promise<Card> {

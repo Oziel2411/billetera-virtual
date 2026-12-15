@@ -222,3 +222,10 @@ function utcDays(date: LocalDate): number {
 export function daysBetween(a: LocalDate, b: LocalDate): number {
   return Math.round(utcDays(b) - utcDays(a));
 }
+
+/** Meses de `from` a `to` (F6): 0 si es el mismo mes, negativo si `to` es anterior. */
+export function monthsBetween(from: YearMonth, to: YearMonth): number {
+  const a = splitMonth(from);
+  const b = splitMonth(to);
+  return b.year * 12 + b.month - (a.year * 12 + a.month);
+}

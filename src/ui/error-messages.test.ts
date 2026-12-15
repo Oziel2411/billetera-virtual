@@ -26,6 +26,7 @@ import {
   backupErrorMessage,
   cardErrorMessage,
   draftErrorMessage,
+  goalErrorMessage,
   recurringErrorMessage,
   exportErrorMessage,
   faceIdSetupErrorMessage,
@@ -279,5 +280,16 @@ describe('F5: recurrentes', () => {
     expect(recurringErrorMessage(new ValidationError('archived-account'))).toBe('Esa cuenta está archivada.');
     expect(recurringErrorMessage(new ValidationError('not-found'))).toBe('Esa regla ya no existe.');
     expect(recurringErrorMessage(new Error('Alquiler 350000'))).toBe('No se pudo guardar. Probá de nuevo.');
+  });
+});
+
+describe('F6: objetivos', () => {
+  it('cada error de un objetivo tiene su mensaje, sin datos', () => {
+    expect(goalErrorMessage(new ValidationError('goal-overdrawn'))).toContain('No alcanza');
+    expect(goalErrorMessage(new ValidationError('invalid-goal'))).toContain('este mes o uno posterior');
+    expect(goalErrorMessage(new ValidationError('goal-full'))).toContain('1.000 movimientos');
+    expect(goalErrorMessage(new ValidationError('archived-goal'))).toContain('reactivalo');
+    expect(goalErrorMessage(new ValidationError('not-found'))).toBe('Ese objetivo o movimiento ya no existe.');
+    expect(goalErrorMessage(new Error('Viaje 700000'))).toBe('No se pudo guardar. Probá de nuevo.');
   });
 });

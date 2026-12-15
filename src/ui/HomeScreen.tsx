@@ -3,6 +3,7 @@ import { backupReminder, useSession, useVault } from '../app';
 import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
 import { CardsScreen } from './CardsScreen';
+import { GoalsScreen } from './GoalsScreen';
 import { HistoryScreen } from './HistoryScreen';
 import { ImportScreen } from './ImportScreen';
 import { Icon } from './icons';
@@ -14,7 +15,7 @@ import { SettingsScreen } from './SettingsScreen';
 import { SummaryScreen } from './SummaryScreen';
 import { resetViewport } from './viewport';
 
-type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings' | 'recurring';
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings' | 'recurring' | 'goals';
 
 /** Las pestañas del menú. Ajustes no es una: va arriba, al lado de Bloquear (docs/PLAN-F9.md, decisión 8). */
 const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
@@ -120,15 +121,27 @@ export function HomeScreen() {
         {!staged && <RecurringDue snapshot={snapshot} store={store} />}
         <QuickEntry snapshot={snapshot} store={store} />
         {!staged && (
-          <button
-            type="button"
-            className="secondary recurring-open"
-            onClick={() => {
-              go('recurring');
-            }}
-          >
-            Recurrentes
-          </button>
+          <div className="home-extras">
+            <button
+              type="button"
+              className="secondary recurring-open"
+              onClick={() => {
+                go('recurring');
+              }}
+            >
+              Recurrentes
+            </button>
+            {/* F6: los objetivos, al lado de Recurrentes (docs/PLAN-F6.md, decisión 9). */}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                go('goals');
+              }}
+            >
+              Objetivos
+            </button>
+          </div>
         )}
       </main>
 
@@ -141,6 +154,15 @@ export function HomeScreen() {
       {module === 'settings' && <SettingsScreen />}
       {module === 'recurring' && (
         <RecurringScreen
+          snapshot={snapshot}
+          store={store}
+          onBack={() => {
+            go('entry');
+          }}
+        />
+      )}
+      {module === 'goals' && (
+        <GoalsScreen
           snapshot={snapshot}
           store={store}
           onBack={() => {

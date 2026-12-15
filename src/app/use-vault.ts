@@ -11,6 +11,7 @@ const EMPTY_SNAPSHOT: VaultSnapshot = {
   cardPayments: [],
   importRows: [],
   recurringRules: [],
+  goals: [],
   lastBackupOn: null,
 };
 const getEmpty = (): VaultSnapshot => EMPTY_SNAPSHOT;

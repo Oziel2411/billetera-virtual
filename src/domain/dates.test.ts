@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidDateError, addDays, clampDay, compareDates, dateIn, formatDayLabel, formatMonthLabel, lastDayOfMonth, monthOf, parseLocalDate, shiftMonth, todayIn } from './index';
+import { InvalidDateError, addDays, clampDay, compareDates, dateIn, formatDayLabel, formatMonthLabel, lastDayOfMonth, monthOf, monthsBetween, parseLocalDate, shiftMonth, todayIn } from './index';
 import type { YearMonth } from './index';
 
 describe('dates', () => {
@@ -89,3 +89,14 @@ describe('días del mes', () => {
     expect(compareDates(parseLocalDate('2027-01-01'), parseLocalDate('2026-12-02'))).toBeGreaterThan(0);
   });
 });
+
+describe('monthsBetween', () => {
+  const m = (text: string): YearMonth => text as YearMonth;
+  it('hacia adelante, hacia atrás, el mismo mes y entre años', () => {
+    expect(monthsBetween(m('2026-12'), m('2027-06'))).toBe(6);
+    expect(monthsBetween(m('2027-06'), m('2026-12'))).toBe(-6);
+    expect(monthsBetween(m('2026-12'), m('2026-12'))).toBe(0);
+    expect(monthsBetween(m('2000-01'), m('2100-12'))).toBe(1211);
+  });
+});
+

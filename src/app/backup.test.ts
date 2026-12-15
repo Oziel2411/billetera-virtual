@@ -288,6 +288,13 @@ describe('ida y vuelta completa', () => {
       ruleNow,
     );
     await store.confirmOccurrence(rule.id, '2026-11', { amountMinor: 36_000_000, date: '2026-11-30', note: 'Alquiler inventado' }, ruleNow);
+    const goal = await store.createGoal(
+      { name: 'Viaje inventado', currency: 'USD', targetMinor: 100_000, deadline: '2027-06' },
+      20_000,
+      ruleNow,
+    );
+    await store.addGoalMovement(goal.id, { kind: 'deposit', amountMinor: 10_000, date: '2026-12-01', note: 'aguinaldo' }, ruleNow);
+    await store.addGoalMovement(goal.id, { kind: 'withdrawal', amountMinor: 5_000, date: '2026-12-02', note: '' }, ruleNow);
     await store.markBackup(new Date('2026-11-20T15:00:00Z'));
 
     // Claves desconocidas en la raíz de un movimiento, dentro de su `source` y en `settings`.
@@ -471,6 +478,16 @@ describe('versiones de datos (payloads armados a mano)', () => {
     paused: false,
   };
 
+  const handGoal = {
+    id: '99999999-0000-4000-8000-000000000001',
+    name: 'Objetivo inventado',
+    currency: 'ARS',
+    targetMinor: 100_000_000,
+    deadline: '2027-06',
+    archived: false,
+    movements: [{ id: '99999999-0000-4000-8000-000000000002', kind: 'deposit', date: '2026-11-30', amountMinor: 10_000_000, note: '' }],
+  };
+
   function handPayload(dataVersion: number, collections: Record<string, unknown>): unknown {
     return {
       kind: 'billetera-backup-payload',
@@ -576,7 +593,7 @@ describe('versiones de datos (payloads armados a mano)', () => {
     const { store } = await restoreFresh(staged);
     expect(store.getSnapshot().recurringRules).toStrictEqual([]);
     expect(store.getSnapshot().importRows).toStrictEqual([mark]);
-    expect((await store.exportData()).settings.dataVersion).toBe(6);
+    expect((await store.exportData()).settings.dataVersion).toBe(DATA_VERSION);
   });
 
   it('un payload v5 con reglas recurrentes → CorruptBackupError (la colección empieza en v6)', async () => {
@@ -600,9 +617,34 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().recurringRules).toStrictEqual([handRule]);
   });
 
-  it('v7 → UnsupportedDataVersionError', async () => {
+  it('un payload v6 con objetivos → CorruptBackupError (la colección empieza en v7)', async () => {
+    const text = await sealHand(
+      handPayload(6, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [handGoal] }),
+    );
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('un payload v7 sin goals → CorruptBackupError (es obligatoria desde la v7)', async () => {
     const text = await sealHand(
       handPayload(7, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [] }),
+    );
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v7 armado a mano, con un objetivo → se restaura igual', async () => {
+    const staged = await stageBackupWithKey(
+      await sealHand(
+        handPayload(7, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [handGoal] }),
+      ),
+      key,
+    );
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().goals).toStrictEqual([handGoal]);
+  });
+
+  it('v8 → UnsupportedDataVersionError', async () => {
+    const text = await sealHand(
+      handPayload(8, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
     );
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
@@ -904,6 +946,38 @@ describe('R2c: formato 1 y formato 2', () => {
       const reopened = new VaultStore(reopen(name), dek);
       await reopened.load();
       expect(reopened.getSnapshot().recurringRules).toStrictEqual([]);
+      expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+    });
+  }
+
+  for (const format of [1, 2] as const) {
+    it(`formato ${String(format)} con un payload v6 (con recurringRules y sin goals, F6) se restaura con goals: []`, async () => {
+      const payload = {
+        kind: 'billetera-backup-payload',
+        dataVersion: 6,
+        exportedOn: '2026-12-02',
+        collections: {
+          settings: [{ id: SETTINGS_ID, dataVersion: 6 }],
+          accounts: DEFAULT_ACCOUNTS,
+          categories: DEFAULT_CATEGORIES,
+          cards: [],
+          transactions: [],
+          cardPayments: [],
+          importRows: [],
+          recurringRules: [],
+        },
+        pad: '',
+      };
+      const sealed = await sealHand(payload);
+      const text = format === 1 ? await asFormat1(sealed) : sealed;
+      const staged = await stageBackup(new File([text], 'b.json'), PASSPHRASE);
+      expect(staged.summary.dataVersion).toBe(6);
+      const { adapter, name } = freshDb();
+      await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+      const dek = await unlockVault(reopen(name), PASSPHRASE);
+      const reopened = new VaultStore(reopen(name), dek);
+      await reopened.load();
+      expect(reopened.getSnapshot().goals).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
     });
   }

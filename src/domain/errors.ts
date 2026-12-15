@@ -22,7 +22,11 @@ export type ValidationCode =
   | 'invalid-recurring'
   | 'recurring-stale'
   | 'in-use'
-  | 'not-found';
+  | 'not-found'
+  | 'invalid-goal'
+  | 'goal-overdrawn'
+  | 'goal-full'
+  | 'archived-goal';
 
 /** Error de una regla de negocio sobre datos que ingresa el usuario. El mensaje es fijo: no incluye datos. */
 export class ValidationError extends Error {

@@ -63,6 +63,12 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'recurring-stale': 'Ese período ya se resolvió. Fijate en la lista: no se cargó nada de nuevo.',
   'in-use': 'Está en uso: archivalo en lugar de borrarlo.',
   'not-found': 'No se encontró el elemento.',
+  'invalid-goal':
+    'Revisá el objetivo: la fecha tiene que ser este mes o uno posterior, y la moneda no se cambia si ya tiene movimientos.',
+  'goal-overdrawn':
+    'No alcanza: lo ahorrado no puede quedar por debajo de cero, ni un retiro tener fecha anterior a los aportes que lo cubren.',
+  'goal-full': 'Este objetivo llegó al máximo de 1.000 movimientos.',
+  'archived-goal': 'Ese objetivo está terminado: reactivalo para aportar o retirar.',
 };
 
 /** Errores de datos y de dominio/parsers: ninguno cae en el mensaje genérico. */
@@ -284,6 +290,10 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
     case 'duplicate-name':
     case 'invalid-icon':
     case 'in-use':
+    case 'invalid-goal':
+    case 'goal-overdrawn':
+    case 'goal-full':
+    case 'archived-goal':
       return OTHER_MESSAGES[action];
     default: {
       const _exhaustive: never = code;
@@ -302,6 +312,15 @@ export function transactionErrorMessage(error: unknown, action: TransactionActio
 export function recurringErrorMessage(error: unknown): string {
   if (error instanceof ValidationError) {
     if (error.code === 'not-found') return 'Esa regla ya no existe.';
+    return VALIDATION_MESSAGES[error.code];
+  }
+  return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
+}
+
+/** Errores del store con los objetivos de ahorro (docs/PLAN-F6.md). Nunca incluye `error.message`. */
+export function goalErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    if (error.code === 'not-found') return 'Ese objetivo o movimiento ya no existe.';
     return VALIDATION_MESSAGES[error.code];
   }
   return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';

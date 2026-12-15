@@ -121,3 +121,22 @@ export type { Occurrence, RecurringFrequency, RecurringRule, RecurringSchedule, 
 export { parseTransactionSource } from './transaction';
 export { committedAfter, committedCurrencies, compareMonths } from './stats';
 export type { CategoryChange, Change, Committed, CommittedMonth, CurrencyComparison, MonthComparison } from './stats';
+export { monthsBetween } from './dates';
+export {
+  GOAL_MOVEMENT_KINDS,
+  INITIAL_NOTE,
+  MAX_GOAL_MOVEMENTS,
+  addMovement,
+  archiveGoal,
+  compareGoals,
+  createGoal,
+  goalProgress,
+  initialDepositDate,
+  monthlyNeeded,
+  parseGoal,
+  removeMovement,
+  savedByCurrency,
+  unarchiveGoal,
+  updateGoal,
+} from './goal';
+export type { Goal, GoalInput, GoalMovement, GoalMovementInput, GoalMovementKind, GoalProgress, GoalStatus } from './goal';
