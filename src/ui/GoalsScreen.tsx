@@ -20,6 +20,7 @@ import {
   movementsNewestFirst,
   statusLines,
   totalsText,
+  yearForMonth,
   yearOptions,
 } from './goal-text';
 import { MONTH_OPTIONS } from './recurring-text';
@@ -624,7 +625,7 @@ function GoalForm({ store, goal, today, onDone, onCancel }: GoalFormProps) {
       <div className="field-row">
         <label className="field">
           ¿Para cuándo?
-          <select value={month} onChange={(event) => { setMonth(parseInt(event.target.value, 10)); }}>
+          <select value={month} onChange={(event) => { const next = parseInt(event.target.value, 10); setMonth(next); setYear(yearForMonth(next, year, today)); }}>
             <option value={0}>Sin fecha</option>
             {MONTH_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>

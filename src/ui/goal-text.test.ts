@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { goalProgress, parseLocalDate, todayIn } from '../domain';
 import type { Goal, GoalMovement, YearMonth } from '../domain';
-import { amountsText, movementText, movementsNewestFirst, statusLines, thisMonthText, totalsText, yearOptions } from './goal-text';
+import { amountsText, movementText, movementsNewestFirst, statusLines, thisMonthText, totalsText, yearForMonth, yearOptions } from './goal-text';
 
 /** Intl separa el símbolo con un espacio duro: los tests comparan con uno común. */
 const sp = (text: string | null): string | null => (text === null ? null : text.replace(/\s/g, ' '));
@@ -83,5 +83,17 @@ describe('textos de los objetivos', () => {
     expect(yearOptions(2026, null)[0]).toBe(2026);
     expect(yearOptions(2026, 2025)[0]).toBe(2025);
     expect(yearOptions(2090, null).at(-1)).toBe(2100);
+  });
+});
+
+describe('yearForMonth', () => {
+  it('pasa al año que viene si el mes ya pasó en el año actual', () => {
+    expect(yearForMonth(3, 2026, '2026-12-15')).toBe(2027);
+    expect(yearForMonth(11, 2026, '2026-12-15')).toBe(2027);
+  });
+  it('deja el año si el mes es el actual o posterior, o si ya eligió otro año', () => {
+    expect(yearForMonth(12, 2026, '2026-12-15')).toBe(2026);
+    expect(yearForMonth(3, 2028, '2026-12-15')).toBe(2028);
+    expect(yearForMonth(0, 2026, '2026-12-15')).toBe(2026);
   });
 });
