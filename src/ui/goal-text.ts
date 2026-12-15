@@ -81,7 +81,6 @@ export function doneText(goal: Goal, savedMinor: number): string {
   return `Juntaste ${goalMoney(savedMinor, goal.currency)} de ${goalMoney(goal.targetMinor, goal.currency)}`;
 }
 
-/** Los años del selector de fecha: desde el de hoy, por 30 años (y el de la fecha guardada, si es anterior). */
 /**
  * El año que va con el mes elegido (F6): si es el año actual y el mes ya pasó, el año que viene.
  * Así en diciembre elegir "marzo" no da error por quedar en el pasado.
@@ -93,6 +92,7 @@ export function yearForMonth(month: number, year: number, today: string): number
   return year;
 }
 
+/** Los años del selector de fecha: desde el de hoy, por 30 años (y el de la fecha guardada, si es anterior). */
 export function yearOptions(currentYear: number, keep: number | null): number[] {
   const years = Array.from({ length: 31 }, (_, index) => currentYear + index).filter((year) => year <= 2100);
   if (keep !== null && !years.includes(keep)) years.unshift(keep);
