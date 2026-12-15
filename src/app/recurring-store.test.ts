@@ -205,7 +205,7 @@ describe('VaultStore: reglas recurrentes (F5)', () => {
     expect(store.getSnapshot().transactions).toHaveLength(1);
   });
 
-  it('una bóveda v5 carga, migra a la 6 y conserva claves desconocidas', async () => {
+  it('una bóveda v5 carga, migra a la versión actual y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     await new VaultStore(adapter, key).load();
     await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 5, futuro: { x: 1 } });

@@ -166,6 +166,7 @@ function sortSnapshot(snapshot: VaultSnapshot): VaultSnapshot {
     cardPayments: sort(snapshot.cardPayments),
     importRows: sort(snapshot.importRows),
     recurringRules: sort(snapshot.recurringRules),
+    goals: sort(snapshot.goals),
   };
 }
 
@@ -340,6 +341,8 @@ describe('ida y vuelta completa', () => {
       { id: rule.id, nextPeriod: '2026-12', template: { amountMinor: 36_000_000 } },
     ]);
     expect(restored.getSnapshot().transactions.filter((t) => t.recurringRuleId === rule.id)).toHaveLength(1);
+    expect(restored.getSnapshot().goals).toStrictEqual(original.getSnapshot().goals);
+    expect(restored.getSnapshot().goals[0]?.movements.map((m) => m.kind)).toStrictEqual(['deposit', 'deposit', 'withdrawal']);
     expect(restored.getSnapshot().cardPayments.find((p) => p.conversion !== undefined)?.conversion).toStrictEqual({
       paidArsMinor: 12_345_000,
       rateMinor: 123_450,
@@ -583,7 +586,7 @@ describe('versiones de datos (payloads armados a mano)', () => {
     await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
   });
 
-  it('v5 armado a mano, con una fila importada y sin recurringRules (F5) → queda en v6 con recurringRules: []', async () => {
+  it('v5 armado a mano, con una fila importada y sin recurringRules (F5) → queda en la versión actual con recurringRules: []', async () => {
     const mark = { id: '88888888-8888-4888-8888-888888888888', provider: 'mercadopago', key: 'k', decision: 'ignored' };
     const staged = await stageBackupWithKey(
       await sealHand(handPayload(5, { cards: [], transactions: [], cardPayments: [], importRows: [mark] })),
