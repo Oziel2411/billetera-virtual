@@ -108,6 +108,7 @@ async function vaultWithData(): Promise<MemoryAdapter> {
     },
     NOW,
   );
+  await store.createGoal({ name: 'Viaje inventado', currency: 'ARS', targetMinor: 60000000, deadline: null }, 1000000, NOW);
   await store.markBackup(NOW);
   return memory;
 }
@@ -158,6 +159,8 @@ describe('VaultStore en solo lectura (F8b)', () => {
     const rule = snapshot.recurringRules[0];
     expect(card).toBeDefined();
     expect(rule).toBeDefined();
+    const goal = snapshot.goals[0];
+    expect(goal).toBeDefined();
     let notified = 0;
     store.subscribe(() => {
       notified++;
@@ -167,6 +170,7 @@ describe('VaultStore en solo lectura (F8b)', () => {
     const special: Record<string, readonly unknown[]> = {
       saveCard: [card],
       saveRule: [rule],
+      saveGoal: [goal],
       commit: [[], (current: unknown) => current],
       persist: [[]],
       enqueue: [() => Promise.resolve()],
@@ -217,12 +221,14 @@ describe('VaultStore en solo lectura (F8b)', () => {
 
   it('load() de una versión vieja migra solo en memoria: el adapter queda idéntico', async () => {
     const memory = await vaultWithData();
-    // La bóveda pasa a decir dataVersion 5, sin reglas (la colección empieza en la 6).
+    // La bóveda pasa a decir dataVersion 5, sin reglas ni objetivos (empiezan en la 6 y la 7).
     const settingsRepo = new EncryptedRepo<VaultSettings>(memory, key, 'settings', (value) => value as VaultSettings);
     const rules = await memory.getAll('recurringRules');
+    const goals = await memory.getAll('goals');
     await memory.transaction([
       await settingsRepo.preparePut({ id: SETTINGS_ID, dataVersion: 5 }),
       ...rules.map((record): WriteOp => ({ type: 'delete', store: 'recurringRules', id: record.id })),
+      ...goals.map((record): WriteOp => ({ type: 'delete', store: 'goals', id: record.id })),
     ]);
     const before = memory.dump();
 
