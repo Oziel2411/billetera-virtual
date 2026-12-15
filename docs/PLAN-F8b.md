@@ -11,7 +11,8 @@
 > **Sin cambios de formato:** no hay entidades nuevas y `DATA_VERSION` sigue en 6. El backup no cambia, y no se tocan `src/backup/`, `src/app/backup.ts` ni `src/storage/`.
 > Estado al 15/12/2026:
 > - **Base:** `main` en `bb42f56` (F0–F5, F7, F8a, F9, R1 y R2).
-> - **Decisiones: pendientes de aprobación.** El código se escribe recién con el OK del usuario.
+> - **Decisiones:** las 11, aprobadas por el usuario el 15/12, tal como están.
+> - **Implementado** en la rama `claude/f8b-consulta-44b5c5`. Los desvíos están en el §8.
 >
 > **Qué cambia respecto del diseño aprobado el 10/12** (`PLAN-F8.md` §3, "Modo consulta (F8b)"), porque se escribió antes de R1, R2, F4c, F5, F7 y F9:
 > - **Sin el paso del resumen** ni `viewStagedBackup`: el archivo y la frase, y entra directo (decisión 2).
@@ -25,7 +26,7 @@
 
 ---
 
-## 0. Decisiones (pendientes de aprobación)
+## 0. Decisiones (aprobadas el 15/12)
 
 Cada una trae una propuesta, alternativas y el porqué. Las que tocan lo que se ve están pensadas para 375px y para el ancho de una PC.
 
@@ -268,3 +269,15 @@ Supuesto, porque F6 todavía no tiene plan: sube `dataVersion` a 7, agrega una c
 4. **Una PC con una versión vieja en caché:** un backup más nuevo no abre hasta recargar (decisión 10). Es una molestia, no una pérdida.
 5. **Memoria en la PC:** el backup entero se descifra en memoria dos veces (el staging y la consulta), y el staging se suelta enseguida. Con el máximo de 32 MiB y unos pocos MB reales, alcanza.
 6. **Datos a la vista en una PC compartida:** el auto-bloqueo de 5 minutos los acota, pero no los evita si alguien se sienta mientras está abierta. Es el mismo límite que con el iPhone desbloqueado.
+
+---
+
+## 8. Desvíos de la implementación (15/12)
+1. **El mensaje de la versión más nueva en una pestaña vale también para restaurar**, no solo para ver: `backupErrorMessage(error, { inTab })` elige el texto con `detectStandalone`. En una pestaña, restaurar igual falla antes por la guardia de instalación (salvo en `dev`).
+2. **Las dos pistas del formulario van en un solo párrafo** ("Es la frase que tenía la billetera… Se abre en solo lectura: no se guarda nada en este dispositivo."): separadas dejaban un hueco grande a 375px.
+3. **`useBackupFlow` suma `mode` y `openView()`**; `open()` sigue abriendo Restaurar, así `BackupScreen.tsx` no cambia.
+4. **`EMPTY_SNAPSHOT` pasa a exportarse desde `use-vault.ts`** (lo usa `useViewedBackup`). F6 probablemente agrega su colección a esa constante: el choque, si lo hay, es de una línea.
+5. **`detectStandalone` se exporta** desde `src/app/index.ts`, para el mensaje del desvío 1.
+6. **`useAutoLock` recibe `backgroundMs`** como tercer parámetro opcional, en lugar de un objeto de opciones: un número no cambia de identidad entre renders.
+7. **"Fechas fijas: tiene pagos"** (el candado de Tarjetas) tampoco se ve en la consulta: solo explica por qué no se pueden corregir las fechas.
+8. **Tests:** 590 en 37 archivos (14 nuevos): `src/app/read-only.test.ts` (8), `src/app/viewer.test.ts` (5) y un caso nuevo en `src/ui/error-messages.test.ts`. El rechazo de un backup más nuevo se prueba contra `DATA_VERSION + 1`, así no se rompe cuando F6 suba a 7. Un test aparte comprueba que cualquier `commit` en solo lectura da `ReadOnlyVaultError`, sea de la colección que sea.

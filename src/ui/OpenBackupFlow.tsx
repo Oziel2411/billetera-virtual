@@ -185,10 +185,10 @@ export function OpenBackupFlow({ flow, beforeReplace, mode = 'restore' }: Props)
           <input ref={fileRef} type="file" accept=".json,application/json" disabled={busy} />
         </label>
         <PassphraseInput label="Frase del backup" name="backup-passphrase" inputRef={phraseRef} disabled={busy} />
-        <p className="hint">Es la frase que tenía la billetera el día que hiciste el backup.</p>
-        {mode === 'view' && (
-          <p className="hint">Se abre en solo lectura: no se guarda nada en este dispositivo.</p>
-        )}
+        <p className="hint">
+          Es la frase que tenía la billetera el día que hiciste el backup.
+          {mode === 'view' && ' Se abre en solo lectura: no se guarda nada en este dispositivo.'}
+        </p>
         {error !== null && (
           <p className="error" role="alert">
             {error}
