@@ -89,9 +89,9 @@ export function compareMonths(current: MonthSummary, previous: MonthSummary | nu
 ```
 - Es pura y no recalcula nada: recibe los dos `MonthSummary` **de la misma vista**.
 - Las diferencias son enteros en centavos. Si alguna se sale de los enteros seguros (solo con montos cercanos a `MAX_AMOUNT_MINOR`), lanza `RangeError`, y la pantalla lo atrapa en el `useMemo`, como el resto del Resumen.
-- Los porcentajes, con división común y solo para mostrar, como R1 (`percentOf`). Con el mes anterior en 0: `null`, que se muestra "nuevo" si este mes hay algo, y nada si los dos están en 0.
+- Los porcentajes, con división común y solo para mostrar, como R1 (`percentOf`). Con el mes anterior en 0: `null`, que se muestra como la diferencia en plata con signo ("+$ 3.000,00", "−$ 5.000,00") si este mes hay algo, y nada si los dos están en 0. Antes decía "nuevo", que se leía raro cuando el ahorro pasaba de 0 a negativo.
 - **Cómo se muestra** (`SummaryScreen.tsx`):
-  - el monto anterior con el mes abreviado y la variación con signo y redondeada: "nov: $ 18.000,00 · +15 %", "nov: $ 0,00 · nuevo", "nov: $ 18.000,00 · igual";
+  - el monto anterior con el mes abreviado y la variación con signo y redondeada: "nov: $ 18.000,00 · +15 %", "nov: $ 0,00 · +$ 3.000,00", "nov: $ 18.000,00 · igual";
   - en la tasa de ahorro: "nov: 22 % · 3 puntos más", "· 3 puntos menos", o "nov: —" si en noviembre no hubo ingresos;
   - todo en el tamaño de los textos chicos (`.hint`), sin colores que juzguen (decisión 7).
 
@@ -170,7 +170,7 @@ No se tocan: `queries.ts`, `charges.ts`, `statement.ts` (se reusan tal cual), `v
 5. **El mes anterior vacío:** "Sin movimientos en noviembre", sin comparaciones por fila.
 6. **Ingresos en 0 este mes o el anterior:** la tasa es "—" y su comparación no se muestra.
 7. **Una categoría que bajó a 0:** aparece al final de la lista con $ 0, "nov: $ X · −100 %".
-8. **Una categoría nueva:** "nov: $ 0,00 · nuevo".
+8. **Una categoría nueva:** "nov: $ 0,00 · +$ 3.000,00".
 9. **Solo dólares:** la tarjeta de pesos muestra ceros, como hoy. La deuda futura nunca suma pesos y dólares.
 10. **Montos enormes:** el desborde de los totales, de las diferencias o de la deuda futura se atrapa en su `useMemo` y solo ese bloque dice "no disponible".
 11. **Una tarjeta inexistente:** suma por fecha en las dos vistas (como hoy en *flujo*) y no entra en la deuda futura.

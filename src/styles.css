@@ -240,10 +240,26 @@ input[type='date'] {
   color: var(--text);
 }
 
+/* En Safari de iOS el campo de fecha tiene un ancho propio que puede pasarse del contenedor y obligar a arrastrar
+   la pantalla: sin la apariencia nativa respeta el ancho que le da el formulario. */
+input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
+}
+
 input.amount-input {
-  /* El ancho lo da flex: 1; sin width: 0, el ancho intrínseco del input a 36px ensancha el formulario. */
+  /* El ancho lo da flex; sin width: 0, el ancho intrínseco del input a 36px ensancha el formulario. Nunca baja de
+     11rem: si al lado no entra el botón (por ejemplo "Guardar cambios" en un iPhone angosto), el botón baja a la
+     línea siguiente en vez de achicar el monto hasta esconder los números. */
   width: 0;
-  flex: 1;
+  flex: 100 1 11rem;
   min-width: 0;
   font-size: clamp(2rem, 1.5rem + 2.5vw, 2.75rem);
   font-weight: 300;
@@ -269,7 +285,13 @@ input.amount-input {
 
 .amount-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+/* Al lado del monto ocupa lo justo; solo en su propia línea se estira a todo el ancho. */
+.amount-row > button {
+  flex: 1 0 auto;
 }
 
 .preview,
@@ -901,7 +923,8 @@ button:disabled,
   list-style: none;
 }
 
-.face-id-steps button {
+/* El ojo de la frase no: con 100 % empuja el campo fuera de la pantalla. */
+.face-id-steps button:not(.eye-button) {
   width: 100%;
 }
 
@@ -1106,6 +1129,8 @@ button.link-button:not(:disabled):active {
   margin: 0 auto;
   padding: 1rem 1rem 0;
   display: grid;
+  /* minmax(0, …): lo de adentro nunca ensancha la página. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
 }
 
@@ -1142,7 +1167,8 @@ button.link-button:not(:disabled):active {
   background: transparent;
   color: var(--text-secondary);
   box-shadow: none;
-  font-size: 0.72rem;
+  /* Seis pestañas: en pantallas angostas la letra achica un poco para que "Resumen" entre entero. */
+  font-size: min(0.72rem, 2.9vw);
   letter-spacing: -0.01em;
   line-height: 1.1;
 }
@@ -1320,16 +1346,27 @@ select optgroup {
   border-bottom: 1px solid var(--hairline);
 }
 
+/* El nombre no se corta a mitad de palabra: si no entra al lado de los números, los números bajan a la línea
+   siguiente, alineados a la derecha. */
 .summary-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.5rem;
+  column-gap: 0.5rem;
 }
 
 .summary-name {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  flex: 1 1 0;
+  min-width: min-content;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.summary-figures {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-left: auto;
 }
 
 .summary-amount {
@@ -1392,6 +1429,18 @@ select optgroup {
   padding-left: 0;
   padding-right: 0;
   justify-content: center;
+}
+
+/* En pantallas de 320px, la barra de arriba no entra con los márgenes normales. */
+@media (max-width: 22.5rem) {
+  .app-bar {
+    gap: 0.5rem;
+  }
+
+  .app-bar-actions button:not(.icon-button) {
+    padding-left: 0.85rem;
+    padding-right: 0.85rem;
+  }
 }
 
 .app-bar-actions .icon-button[aria-current='page'] {

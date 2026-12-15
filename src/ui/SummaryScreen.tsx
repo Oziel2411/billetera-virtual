@@ -62,11 +62,14 @@ function shortMonthYear(month: YearMonth): string {
   return `${shortMonth(month)} ${month.slice(0, 4)}`;
 }
 
-/** "+15 %", "−8 %", "nuevo" o "igual". Solo para mostrar. */
-function variationText(change: Change): string {
+/**
+ * "+15 %", "−8 %" o "igual". Si antes era 0 no hay porcentaje: va la diferencia en plata ("−$ 5.000,00"), que se
+ * lee bien también cuando el ahorro pasa de 0 a negativo. Solo para mostrar.
+ */
+function variationText(change: Change, currency: Currency): string {
   if (change.delta === 0) return 'igual';
-  if (change.percent === null || !Number.isFinite(change.percent)) return 'nuevo';
   const sign = change.delta > 0 ? '+' : '−';
+  if (change.percent === null || !Number.isFinite(change.percent)) return `${sign}${money(Math.abs(change.delta), currency)}`;
   const abs = Math.abs(change.percent);
   if (abs < 0.5) return `${sign}<1 %`;
   return `${sign}${String(Math.round(abs))} %`;
@@ -74,7 +77,7 @@ function variationText(change: Change): string {
 
 /** "nov: $ 18.000,00 · +15 %". */
 function changeText(change: Change, previousLabel: string, currency: Currency): string {
-  return `${previousLabel}: ${money(change.previous, currency)} · ${variationText(change)}`;
+  return `${previousLabel}: ${money(change.previous, currency)} · ${variationText(change, currency)}`;
 }
 
 /** "nov: 22 % · 3 puntos más", "nov: —". */
@@ -211,8 +214,10 @@ function CurrencyCard({ currency, data, comparison, previous, previousLabel, loo
                 <div className="summary-item">
                   <div className="summary-line">
                     <span className="summary-name">{category?.name ?? 'Categoría desconocida'}</span>
-                    <span className="summary-amount">{money(item.amountMinor, currency)}</span>
-                    <span className="summary-percent">{percentText(item.percent)}</span>
+                    <span className="summary-figures">
+                      <span className="summary-amount">{money(item.amountMinor, currency)}</span>
+                      <span className="summary-percent">{percentText(item.percent)}</span>
+                    </span>
                   </div>
                   <Bar percent={item.percent} />
                   {item.change !== null && (
@@ -236,8 +241,10 @@ function CurrencyCard({ currency, data, comparison, previous, previousLabel, loo
               <div className="summary-item">
                 <div className="summary-line">
                   <span className="summary-name">{sourceName(item.key, lookups)}</span>
-                  <span className="summary-amount">{money(item.amountMinor, currency)}</span>
-                  <span className="summary-percent">{percentText(item.percent)}</span>
+                  <span className="summary-figures">
+                    <span className="summary-amount">{money(item.amountMinor, currency)}</span>
+                    <span className="summary-percent">{percentText(item.percent)}</span>
+                  </span>
                 </div>
                 <Bar percent={item.percent} />
               </div>
