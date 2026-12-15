@@ -15,6 +15,7 @@ import { draftErrorMessage, goalErrorMessage } from './error-messages';
 import {
   amountsText,
   doneText,
+  goalMoney,
   movementText,
   movementsNewestFirst,
   statusLines,
@@ -174,6 +175,10 @@ export function GoalsScreen({ snapshot, store, onBack }: GoalsScreenProps) {
           onEdit={() => {
             startEdit(goal.id);
           }}
+          onSaved={(message) => {
+            setError(null);
+            setStatus(message);
+          }}
         />
       ))}
 
@@ -197,9 +202,10 @@ interface GoalCardProps {
   readonly busy: boolean;
   readonly run: Run;
   readonly onEdit: () => void;
+  readonly onSaved: (message: string) => void;
 }
 
-function GoalCard({ goal, progress, today, store, busy, run, onEdit }: GoalCardProps) {
+function GoalCard({ goal, progress, today, store, busy, run, onEdit, onSaved }: GoalCardProps) {
   const [panel, setPanel] = useState<'deposit' | 'withdrawal' | 'details' | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null); // 'goal' o el id del movimiento
 
@@ -232,8 +238,9 @@ function GoalCard({ goal, progress, today, store, busy, run, onEdit }: GoalCardP
           kind={panel}
           today={today}
           store={store}
-          onDone={() => {
+          onDone={(message) => {
             setPanel(null);
+            onSaved(message);
           }}
           onCancel={() => {
             setPanel(null);
@@ -450,7 +457,7 @@ interface MovementFormProps {
   readonly kind: GoalMovementKind;
   readonly today: LocalDate;
   readonly store: VaultStore;
-  readonly onDone: () => void;
+  readonly onDone: (message: string) => void;
   readonly onCancel: () => void;
 }
 
@@ -472,7 +479,7 @@ function MovementForm({ goal, kind, today, store, onDone, onCancel }: MovementFo
     setBusy(true);
     try {
       await store.addGoalMovement(goal.id, { kind, amountMinor, date, note }, new Date());
-      onDone();
+      onDone(`${kind === 'deposit' ? 'Aporte' : 'Retiro'} en ${goal.name}: ${goalMoney(amountMinor, goal.currency)}`);
     } catch (e) {
       setError(goalErrorMessage(e));
     } finally {

@@ -6,10 +6,10 @@ export function goalMoney(amountMinor: number, currency: Currency): string {
   return formatMoney({ amountMinor, currency });
 }
 
-/** "35 %", o "menos de 1 %" si hay algo ahorrado y el % da 0. */
+/** "35 %", o "menos de 1 %" si hay algo ahorrado y el % da 0. Con espacio duro: el % no queda solo en una línea. */
 export function percentText(progress: GoalProgress): string {
-  if (progress.percent === 0 && progress.savedMinor > 0) return 'menos de 1 %';
-  return `${String(progress.percent)} %`;
+  if (progress.percent === 0 && progress.savedMinor > 0) return 'menos de 1\u00a0%';
+  return `${String(progress.percent)}\u00a0%`;
 }
 
 /** "$ 350.000,00 de $ 1.000.000,00 · 35 %". */

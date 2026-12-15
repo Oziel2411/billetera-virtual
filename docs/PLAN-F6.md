@@ -10,11 +10,12 @@
 >
 > Estado al 15/12/2026:
 > - **Base:** `main` en `bb42f56` (F0–F5, F7, F8a, F9, R1 y R2).
-> - **Decisiones:** pendientes de aprobación. **No hay código todavía**: se escribe recién con las decisiones aprobadas.
+> - **Decisiones:** las 11, aprobadas por el usuario el 15/12, tal como están.
+> - **Implementado** en la rama `claude/f6-objetivos-44e046`. Los desvíos están en el §8.
 
 ---
 
-## 0. Decisiones para aprobar
+## 0. Decisiones (aprobadas el 15/12)
 
 Cada una trae una propuesta, alternativas y el porqué. Lo que se ve está pensado para el iPhone, a 375px.
 
@@ -292,3 +293,15 @@ Con **una bóveda propia de prueba**, en dev con `VITE_ALLOW_BROWSER=true` y en 
 2. **Un objetivo con cientos de movimientos se vuelve a cifrar entero en cada aporte.** Con el tope de 1.000 son unos 100 KB: sigue siendo instantáneo.
 3. **Choques con F8b** en cuatro archivos (§4). Son agregados y líneas sueltas.
 4. **"Ya tenés ahorrado" queda fechado el último día del mes anterior**, no hoy. Si te confunde en la lista de movimientos, la nota "Lo que ya tenía" lo explica.
+
+---
+
+## 8. Desvíos de la implementación (15/12)
+1. **Funciones puras de más en `goal.ts`:** `compareGoals` (el orden de la lista), `savedByCurrency` (el total de arriba) e `initialDepositDate` (la fecha del aporte de "Ya tenés ahorrado"). `createGoal` del store recibe `initialMinor`; 0 es "nada".
+2. **Un objetivo cumplido muestra Terminar como botón principal**, y Aportar y Retirar al lado. **Ver** se vuelve **Ocultar** cuando el detalle está abierto.
+3. **El % lleva un espacio duro** ("123 %"): a 320px el signo quedaba solo en una línea.
+4. **La fecha de un aporte** es un `<input type="date">` con `max` en hoy; el dominio igual rechaza una fecha futura.
+5. **Después de aportar o retirar**, el estado dice "Aporte en Vacaciones: $ X" (o "Retiro…").
+6. **Tests:** 629 en 38 archivos, en verde. Los nuevos: `src/domain/goal.test.ts`, `src/app/goals-store.test.ts`, `src/ui/goal-text.test.ts`, `monthsBetween` en `dates.test.ts`, los mensajes en `error-messages.test.ts` y los casos de backup (v6 en los formatos 1 y 2, v6 con objetivos, v7 sin `goals`, v7 con un objetivo, v8 y la ida y vuelta con aportes y retiros).
+7. **Verificado en el navegador** (dev, puerto 5188, bóveda de prueba nueva, 375×812 y 320×700): crear con fecha y "Ya tenés ahorrado" ($ 600.000 en 7 meses → $ 85.715), aportar ese monto ("Este mes, listo" y el mensual igual), retirar de más (el error), un retiro válido, borrar un movimiento en dos pasos, editar el monto por debajo de lo ahorrado ("¡Llegaste!"), Terminar y Reactivar, la fecha pasada (el error), un objetivo en dólares sin fecha con el total por moneda, bloquear y desbloquear. Sin desborde horizontal, botones de 44px y sin errores en la consola.
+8. **Sin verificar en el navegador:** el objetivo vencido (no se puede armar desde la pantalla el mismo día; lo cubren `goal.test.ts` y `goal-text.test.ts`), exportar y restaurar un backup con objetivos (lo cubre `backup.test.ts`), el "No disponible" por desborde y el iPhone.
