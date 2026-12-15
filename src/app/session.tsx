@@ -14,6 +14,7 @@ import {
   InstallGuardError,
   InvalidVaultError,
   NoVaultError,
+  ReadOnlyVaultError,
 } from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
 import type { InstallContext } from './install-guard';
@@ -33,6 +34,8 @@ import {
 } from './vault';
 import type { FaceIdInfo } from './vault';
 import { VaultStore } from './vault-store';
+import { openViewer } from './viewer';
+import type { ViewedBackup } from './viewer';
 
 export type SessionStatus =
   | 'checking'
@@ -42,7 +45,12 @@ export type SessionStatus =
   | 'unlocked'
   /** Reemplazando la bóveda abierta por un backup: el store viejo ya se descartó. */
   | 'restoring'
+  /** Un backup abierto en modo consulta (F8b): solo lectura, solo en memoria. */
+  | 'viewing'
   | 'storage-unavailable';
+
+/** En la consulta, oculta puede quedar tanto como sin uso (docs/PLAN-F8b.md, decisión 7). */
+const VIEWING_BACKGROUND_MS = 300_000;
 
 /** La activación de Face ID por pasos (R2d §3.1): crear la passkey, confirmarla, y la frase. */
 export type FaceIdStep = 'idle' | 'created' | 'confirmed';
@@ -101,6 +109,17 @@ export interface Session {
   readonly restoreStagedBackup: (replaceExisting: boolean) => Promise<void>;
   /** Descarta el backup validado, incluida su clave. */
   readonly discardStagedBackup: () => void;
+  /**
+   * Valida un backup con su frase y lo abre en modo consulta (F8b): pasa a `'viewing'`. No toca
+   * IndexedDB: ni siquiera mira qué hay en el dispositivo.
+   */
+  readonly openBackupForViewing: (file: BackupSource, passphrase: string) => Promise<void>;
+  /** Cierra la consulta, descarta todo y vuelve a la pantalla que corresponde al dispositivo. */
+  readonly closeViewing: () => void;
+  /** Uso interno de `useViewedBackup`. Devuelve la consulta solo en `'viewing'`. */
+  readonly getViewer: () => ViewedBackup | null;
+  /** La última consulta la cerró el auto-bloqueo: la pantalla a la que se volvió lo avisa. */
+  readonly viewingExpired: boolean;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -169,6 +188,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Sube con cada bloqueo: una restauración que termina después no abre la bóveda. */
   const lockEpochRef = useRef(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  // La consulta (F8b), aparte de `storeRef` y `keyRef`, que quedan en `null`: las funciones que
+  // escriben en la bóveda del dispositivo ven "no hay bóveda" (docs/PLAN-F8b.md §1.2).
+  const viewRef = useRef<ViewedBackup | null>(null);
+  const [viewingExpired, setViewingExpired] = useState(false);
+
+  /** Segunda barrera: mientras hay una consulta, nada de lo que escribe en el dispositivo corre. */
+  const assertNotViewing = useCallback(() => {
+    if (viewRef.current !== null) throw new ReadOnlyVaultError();
+  }, []);
 
   /** Vuelve a leer de la meta si Face ID está activado. Nunca lanza: ante la duda, no lo ofrece. */
   const refreshFaceId = useCallback(async () => {
@@ -187,30 +215,39 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setFaceIdStep('idle');
   }, []);
 
+  /**
+   * Mira el dispositivo y pasa a la pantalla que corresponde: desbloqueo, crear la bóveda,
+   * instalación o almacenamiento no disponible. Al arrancar y al cerrar una consulta.
+   */
+  const checkDevice = useCallback(
+    (isCancelled: () => boolean): Promise<void> =>
+      adapter
+        .getMeta()
+        .then(async (meta) => {
+          if (isCancelled()) return;
+          if (meta !== undefined) {
+            // Antes de mostrar el panel: "Entrar con Face ID" no aparece de golpe después.
+            await refreshFaceId();
+            if (isCancelled()) return;
+            setStatus('locked');
+          } else {
+            setStatus(canCreateVault(currentInstallContext()) ? 'setup' : 'install-required');
+          }
+        })
+        .catch(() => {
+          if (!isCancelled()) setStatus('storage-unavailable');
+        }),
+    [adapter, refreshFaceId],
+  );
+
   useEffect(() => {
     // Una función y no un `let`: se lee después de un `await`.
     const effect = { cancelled: false };
-    const isCancelled = () => effect.cancelled;
-    adapter
-      .getMeta()
-      .then(async (meta) => {
-        if (isCancelled()) return;
-        if (meta !== undefined) {
-          // Antes de mostrar el panel: "Entrar con Face ID" no aparece de golpe después.
-          await refreshFaceId();
-          if (isCancelled()) return;
-          setStatus('locked');
-        } else {
-          setStatus(canCreateVault(currentInstallContext()) ? 'setup' : 'install-required');
-        }
-      })
-      .catch(() => {
-        if (!isCancelled()) setStatus('storage-unavailable');
-      });
+    void checkDevice(() => effect.cancelled);
     return () => {
       effect.cancelled = true;
     };
-  }, [adapter, refreshFaceId]);
+  }, [checkDevice]);
 
   const discardStagedBackup = useCallback(() => {
     stagingGenRef.current += 1;
@@ -230,6 +267,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       keyRef.current = key;
       storeRef.current = store;
       setCarriedError(null);
+      setViewingExpired(false);
       setStatus('unlocked');
       setPersistence(await requestPersistence());
     },
@@ -238,6 +276,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const setup = useCallback(
     async (passphrase: string) => {
+      assertNotViewing();
       const key = await createVault(adapter, passphrase, currentInstallContext());
       try {
         await open(key);
@@ -248,11 +287,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [adapter, open],
+    [adapter, open, assertNotViewing],
   );
 
   const unlock = useCallback(
     async (passphrase: string) => {
+      assertNotViewing();
       setCarriedError(null);
       const progress = { migrated: false };
       try {
@@ -269,10 +309,33 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setMigrating(false);
       }
     },
-    [adapter, open],
+    [adapter, open, assertNotViewing],
+  );
+
+  /**
+   * Cierra la consulta: suelta el store, la clave y los datos, y vuelve a mirar el dispositivo
+   * (docs/PLAN-F8b.md, decisión 11). `expired`: la cerró el auto-bloqueo, y la pantalla lo avisa.
+   */
+  const closeViewing = useCallback(
+    (expired = false) => {
+      lockEpochRef.current += 1;
+      const epoch = lockEpochRef.current;
+      viewRef.current = null;
+      setViewingExpired(expired);
+      setCarriedError(null);
+      setStatus('checking');
+      void checkDevice(() => epoch !== lockEpochRef.current || viewRef.current !== null);
+    },
+    [checkDevice],
   );
 
   const lock = useCallback(() => {
+    // En la consulta no hay bóveda que bloquear: pasar a 'locked' sin mirar podría dejar un
+    // desbloqueo en un dispositivo sin bóveda.
+    if (viewRef.current !== null) {
+      closeViewing();
+      return;
+    }
     lockEpochRef.current += 1;
     keyRef.current = null;
     storeRef.current = null; // el snapshot vive en el store: se descarta con él
@@ -280,20 +343,29 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     discardEnrollment();
     setCarriedError(null);
     setStatus('locked');
-  }, [discardStagedBackup, discardEnrollment]);
+  }, [closeViewing, discardStagedBackup, discardEnrollment]);
 
   /**
    * Auto-bloqueo: descarta el staging (y su clave). Con la bóveda abierta, bloquea como siempre;
-   * en Setup o en el desbloqueo, la pantalla queda igual y el flujo se cierra solo.
+   * en Setup o en el desbloqueo, la pantalla queda igual y el flujo se cierra solo. Con una
+   * consulta abierta, la cierra y la pantalla a la que vuelve lo avisa.
    */
   const autoLock = useCallback(() => {
+    if (viewRef.current !== null) {
+      closeViewing(true);
+      return;
+    }
     lockEpochRef.current += 1;
     discardStagedBackup();
     if (status === 'unlocked') lock();
-  }, [status, discardStagedBackup, lock]);
+  }, [status, closeViewing, discardStagedBackup, lock]);
 
-  /** Otra pestaña restauró un backup: la bóveda cambió debajo de esta. */
+  /**
+   * Otra pestaña restauró un backup: la bóveda cambió debajo de esta. Una consulta no depende del
+   * dispositivo: sigue abierta, y al cerrarla se vuelve a mirar el dispositivo igual.
+   */
   const onVaultReplaced = useCallback(() => {
+    if (viewRef.current !== null) return;
     lockEpochRef.current += 1;
     keyRef.current = null;
     storeRef.current = null;
@@ -318,6 +390,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [onVaultReplaced]);
 
   const exportBackup = useCallback(async (): Promise<PreparedBackup> => {
+    assertNotViewing();
     const store = storeRef.current;
     const key = keyRef.current;
     if (store === null || key === null) throw new NoVaultError();
@@ -328,10 +401,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const file = await sealBackup(data, key, meta, todayIn(new Date()));
     await verifySealed(file, key, data);
     return { file, transactions: data.transactions.length, cards: data.cards.length };
-  }, [adapter]);
+  }, [adapter, assertNotViewing]);
 
   const changePassphrase = useCallback(
     async (current: string, next: string): Promise<void> => {
+      assertNotViewing();
       const store = storeRef.current;
       if (store === null) throw new NoVaultError();
       await changeVaultPassphrase(adapter, current, next);
@@ -342,10 +416,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // La frase ya cambió: si falla, solo queda el aviso de backup como estaba.
       }
     },
-    [adapter],
+    [adapter, assertNotViewing],
   );
 
   const unlockWithFaceId = useCallback(async (): Promise<void> => {
+    assertNotViewing();
     const info = faceIdRef.current;
     if (info === null) throw new FaceIdMismatchError();
     // Lo primero: el pedido de WebAuthn, dentro del toque.
@@ -358,7 +433,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     setCarriedError(null);
     await open(key);
-  }, [adapter, open]);
+  }, [adapter, open, assertNotViewing]);
 
   /** La activación sigue viva: la misma época de bloqueo y la bóveda abierta. */
   const currentEnrollment = useCallback((expected: Enrollment | null): Enrollment => {
@@ -370,15 +445,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const faceIdCreate = useCallback(async (): Promise<void> => {
+    assertNotViewing();
     const epoch = lockEpochRef.current;
     const prfSalt = newPrfSalt();
     const credentialId = await createPasskey(prfSalt);
     if (epoch !== lockEpochRef.current || storeRef.current === null) throw new FaceIdSetupInterruptedError();
     enrollmentRef.current = { epoch, credentialId, prfSalt, kek: null };
     setFaceIdStep('created');
-  }, []);
+  }, [assertNotViewing]);
 
   const faceIdConfirm = useCallback(async (): Promise<void> => {
+    assertNotViewing();
     const enrollment = enrollmentRef.current;
     if (enrollment === null) throw new FaceIdSetupInterruptedError();
     const prf = await readPrf(enrollment.credentialId, enrollment.prfSalt);
@@ -391,10 +468,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     currentEnrollment(enrollment);
     enrollmentRef.current = { ...enrollment, kek };
     setFaceIdStep('confirmed');
-  }, [currentEnrollment]);
+  }, [currentEnrollment, assertNotViewing]);
 
   const faceIdActivate = useCallback(
     async (passphrase: string): Promise<void> => {
+      assertNotViewing();
       const enrollment = currentEnrollment(enrollmentRef.current);
       const kek = enrollment.kek;
       if (kek === null) throw new FaceIdSetupInterruptedError();
@@ -407,17 +485,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       channelRef.current?.postMessage(VAULT_REPLACED);
       await refreshFaceId();
     },
-    [adapter, currentEnrollment, discardEnrollment, refreshFaceId],
+    [adapter, currentEnrollment, discardEnrollment, refreshFaceId, assertNotViewing],
   );
 
   const disableFaceId = useCallback(async (): Promise<void> => {
+    assertNotViewing();
     if (storeRef.current === null) throw new NoVaultError();
     await disableVaultFaceId(adapter);
     channelRef.current?.postMessage(VAULT_REPLACED);
     await refreshFaceId();
-  }, [adapter, refreshFaceId]);
+  }, [adapter, refreshFaceId, assertNotViewing]);
 
   const markBackupShared = useCallback(async (): Promise<void> => {
+    if (viewRef.current !== null) return;
     const store = storeRef.current;
     if (store === null) return; // se bloqueó con la hoja abierta: el aviso sigue (falla del lado seguro)
     try {
@@ -436,6 +516,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const stageBackup = useCallback(
     async (file: BackupSource, passphrase: string): Promise<StagedSummary> => {
+      assertNotViewing();
       discardStagedBackup();
       const generation = stagingGenRef.current;
       const result = await stageBackupFile(file, passphrase);
@@ -445,11 +526,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStaged(true);
       return { ...result.summary, ...device };
     },
-    [discardStagedBackup, describeDevice],
+    [discardStagedBackup, describeDevice, assertNotViewing],
   );
 
   const restoreStagedBackup = useCallback(
     async (replaceExisting: boolean): Promise<void> => {
+      assertNotViewing();
       const staging = stagedRef.current;
       if (staging === null) throw new StagingDiscardedError();
       const epoch = lockEpochRef.current;
@@ -498,12 +580,38 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [adapter, discardStagedBackup, open, refreshFaceId],
+    [adapter, discardStagedBackup, open, refreshFaceId, assertNotViewing],
+  );
+
+  const openBackupForViewing = useCallback(
+    async (file: BackupSource, passphrase: string): Promise<void> => {
+      assertNotViewing();
+      discardStagedBackup();
+      const generation = stagingGenRef.current;
+      // El pipeline entero de F8a, sin `describeDevice`: la consulta no mira el dispositivo.
+      const staging = await stageBackupFile(file, passphrase);
+      const viewer = await openViewer(staging);
+      if (generation !== stagingGenRef.current) throw new StagingDiscardedError();
+      // El staging se suelta acá: nunca entra en `stagedRef`, así que Restaurar no tiene qué escribir.
+      viewRef.current = viewer;
+      setViewingExpired(false);
+      setCarriedError(null);
+      setStatus('viewing');
+    },
+    [discardStagedBackup, assertNotViewing],
   );
 
   const getStore = useCallback(() => storeRef.current, []);
+  const getViewer = useCallback(() => viewRef.current, []);
+  const closeViewingByUser = useCallback(() => {
+    closeViewing();
+  }, [closeViewing]);
 
-  useAutoLock(status === 'unlocked' || staged, autoLock);
+  useAutoLock(
+    status === 'unlocked' || status === 'viewing' || staged,
+    autoLock,
+    status === 'viewing' ? VIEWING_BACKGROUND_MS : undefined,
+  );
 
   const value = useMemo<Session>(
     () => ({
@@ -530,6 +638,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       stageBackup,
       restoreStagedBackup,
       discardStagedBackup,
+      openBackupForViewing,
+      closeViewing: closeViewingByUser,
+      getViewer,
+      viewingExpired,
     }),
     [
       status,
@@ -555,6 +667,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       stageBackup,
       restoreStagedBackup,
       discardStagedBackup,
+      openBackupForViewing,
+      closeViewingByUser,
+      getViewer,
+      viewingExpired,
     ],
   );
   return <SessionContext value={value}>{children}</SessionContext>;

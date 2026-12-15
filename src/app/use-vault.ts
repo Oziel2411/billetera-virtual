@@ -3,7 +3,7 @@ import { useSession } from './session';
 import type { VaultSnapshot, VaultStore } from './vault-store';
 
 const noopSubscribe = (): (() => void) => () => undefined;
-const EMPTY_SNAPSHOT: VaultSnapshot = {
+export const EMPTY_SNAPSHOT: VaultSnapshot = {
   accounts: [],
   categories: [],
   cards: [],

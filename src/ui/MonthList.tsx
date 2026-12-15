@@ -54,14 +54,15 @@ export interface RowDelete {
   readonly reset: () => void;
 }
 
-export function useRowDelete(store: VaultStore): RowDelete {
+/** Con `store === null` (modo consulta) no hay qué borrar: `remove` no hace nada. */
+export function useRowDelete(store: VaultStore | null): RowDelete {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const deletingRef = useRef(false);
 
   async function remove(id: string): Promise<void> {
-    if (deletingRef.current) return;
+    if (store === null || deletingRef.current) return;
     deletingRef.current = true;
     setBusy(true);
     setError(null);
@@ -168,18 +169,20 @@ interface TxRowProps {
   /** En los resultados de búsqueda: sin "suma en". */
   readonly inSearch?: boolean;
   readonly lookups: Lookups;
-  readonly deleting: RowDelete;
-  readonly onEdit: (tx: Transaction) => void;
+  /** `null` en modo consulta (F8b): la fila va sin Editar ni Borrar. */
+  readonly deleting: RowDelete | null;
+  readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
-/** Un movimiento, con Editar y Borrar (en dos pasos). */
+/** Un movimiento, con Editar y Borrar (en dos pasos). En modo consulta, solo los datos. */
 export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRowProps) {
   const tx = row.transaction;
   const category = lookups.categoryById.get(tx.categoryId);
   const isIncome = category?.kind === 'income';
   const line = installmentsLine(row, !inSearch);
+  const editable = deleting !== null && onEdit !== null;
   return (
-    <li className="tx-row editable">
+    <li className={editable ? 'tx-row editable' : 'tx-row'}>
       <CategoryIcon icon={category?.icon ?? null} />
       <div className="tx-main">
         <span className="tx-category">{categoryName(lookups, tx.categoryId)}</span>
@@ -197,7 +200,7 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
         {isIncome ? '+' : ''}
         {money(tx.amountMinor, tx.currency)}
       </span>
-      {deleting.confirmingId === tx.id ? (
+      {deleting === null || onEdit === null ? null : deleting.confirmingId === tx.id ? (
         <div className="tx-actions confirming">
           <span>
             {row.charges.length > 1
@@ -242,8 +245,8 @@ interface DayBlockProps {
   readonly rows: readonly MonthRow[];
   readonly inSearch?: boolean;
   readonly lookups: Lookups;
-  readonly deleting: RowDelete;
-  readonly onEdit: (tx: Transaction) => void;
+  readonly deleting: RowDelete | null;
+  readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
 export function DayBlock({ date, rows, inSearch = false, lookups, deleting, onEdit }: DayBlockProps) {
@@ -275,8 +278,9 @@ interface MonthListProps {
   /** Qué filtro hay, para los textos ("Visa"); `null` sin filtro. */
   readonly filterLabel: string | null;
   readonly lookups: Lookups;
-  readonly deleting: RowDelete;
-  readonly onEdit: (tx: Transaction) => void;
+  /** `null` en modo consulta (F8b). */
+  readonly deleting: RowDelete | null;
+  readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
 export function MonthList({
@@ -303,7 +307,7 @@ export function MonthList({
   function goTo(target: YearMonth | null): void {
     if (target === null) return;
     onMonthChange(target);
-    deleting.reset();
+    deleting?.reset();
   }
 
   const label = formatMonthLabel(month);

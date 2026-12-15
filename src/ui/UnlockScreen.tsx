@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { useSession } from '../app';
 import { faceIdUnlockErrorMessage, unlockErrorMessage } from './error-messages';
-import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
+import { OpenBackupFlow, ViewingClosedNotice, useBackupFlow } from './OpenBackupFlow';
 import { PassphraseInput } from './PassphraseInput';
 
 const APP_ICON = `${import.meta.env.BASE_URL}icons/icon-192.png`;
@@ -56,8 +56,8 @@ export function UnlockScreen() {
   if (flow.isOpen) {
     return (
       <main>
-        <h1>Restaurar un backup</h1>
-        <OpenBackupFlow flow={flow} />
+        <h1>{flow.mode === 'view' ? 'Ver un backup' : 'Restaurar un backup'}</h1>
+        <OpenBackupFlow flow={flow} mode={flow.mode} />
       </main>
     );
   }
@@ -114,6 +114,10 @@ export function UnlockScreen() {
         <button type="button" className="link-button" disabled={disabled} onClick={flow.open}>
           Restaurar un backup
         </button>
+        <button type="button" className="link-button" disabled={disabled} onClick={flow.openView}>
+          Ver un backup
+        </button>
+        <ViewingClosedNotice />
       </nav>
     </main>
   );

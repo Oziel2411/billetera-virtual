@@ -8,6 +8,7 @@ import {
   PrfUnavailableError,
   isPasskeyCancel,
   InvalidVaultError,
+  ReadOnlyVaultError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from '../app';
@@ -174,15 +175,28 @@ export function passphraseChangeErrorMessage(error: unknown): string {
 
 const EXPORT_MESSAGE = 'No se pudo preparar el backup. Probá de nuevo.';
 
+export interface BackupErrorContext {
+  /**
+   * La app corre en una pestaña del navegador, no instalada (F8b, decisión 10): para actualizarla
+   * hay que tocar «Actualizar» en el aviso de versión nueva, que aparece al recargar.
+   */
+  readonly inTab?: boolean;
+}
+
 /** Errores al abrir, validar o restaurar un backup. Nunca incluye `error.message`. */
-export function backupErrorMessage(error: unknown): string {
+export function backupErrorMessage(error: unknown, { inTab = false }: BackupErrorContext = {}): string {
   if (error instanceof BackupFormatError) {
     return error.reason === 'too-large'
       ? 'El archivo es demasiado grande para ser un backup de la billetera.'
       : 'Ese archivo no es un backup de la billetera, o está dañado. No se cambió nada.';
   }
   if (error instanceof UnsupportedBackupFormatError || error instanceof UnsupportedDataVersionError) {
-    return 'Este backup es de una versión más nueva de la app. Actualizala y probá de nuevo.';
+    return inTab
+      ? 'Este backup es de una versión más nueva de la app. Tocá «Actualizar» en el aviso de versión nueva (si no aparece, recargá la página) y probá de nuevo.'
+      : 'Este backup es de una versión más nueva de la app. Actualizala y probá de nuevo.';
+  }
+  if (error instanceof ReadOnlyVaultError) {
+    return 'Estás viendo un backup: no se puede modificar.';
   }
   if (error instanceof WrongPassphraseError) {
     return 'Esa frase no abre este backup. Si estás seguro de la frase, el archivo puede estar dañado.';

@@ -1,18 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, SyntheticEvent } from 'react';
-import { useSession } from '../app';
+import { detectStandalone, useSession } from '../app';
 import type { DeviceState, StagedSummary } from '../app';
 import { formatDayLabel } from '../domain';
 import { VaultExistsError } from '../storage';
 import { backupErrorMessage } from './error-messages';
 import { PassphraseInput } from './PassphraseInput';
 
+export type BackupFlowMode = 'restore' | 'view';
+
 export interface BackupFlow {
   /** El flujo está abierto. Se cierra solo si el auto-bloqueo descartó el backup validado. */
   readonly isOpen: boolean;
   /** El resumen del backup validado; `null` mientras se elige el archivo. */
   readonly summary: StagedSummary | null;
+  /** Restaurar, o ver en modo consulta (F8b). */
+  readonly mode: BackupFlowMode;
+  /** Abre el flujo para restaurar. */
   readonly open: () => void;
+  /** Abre el flujo para ver el backup en modo consulta (F8b). */
+  readonly openView: () => void;
   /** Cierra el flujo y descarta el backup validado, con su clave. */
   readonly close: () => void;
   readonly setSummary: (summary: StagedSummary) => void;
@@ -23,12 +30,20 @@ export function useBackupFlow(): BackupFlow {
   const { staged, discardStagedBackup } = useSession();
   const [opened, setOpened] = useState(false);
   const [summary, setSummary] = useState<StagedSummary | null>(null);
+  const [mode, setMode] = useState<BackupFlowMode>('restore');
   // Hubo resumen y ya no hay staging: lo descartó el auto-bloqueo. Derivado, sin efectos.
   const lost = summary !== null && !staged;
   return {
     isOpen: opened && !lost,
     summary: lost ? null : summary,
+    mode,
     open: () => {
+      setMode('restore');
+      setSummary(null);
+      setOpened(true);
+    },
+    openView: () => {
+      setMode('view');
       setSummary(null);
       setOpened(true);
     },
@@ -75,6 +90,11 @@ function deviceLine(device: DeviceState, deviceTransactions: number | null): str
 
 interface Props {
   readonly flow: BackupFlow;
+  /**
+   * `'restore'` (por defecto): validar, ver el resumen y restaurar. `'view'` (F8b): validar y abrir
+   * el backup en modo consulta, sin resumen ni Restaurar (docs/PLAN-F8b.md, decisión 2).
+   */
+  readonly mode?: BackupFlowMode;
   /** Algo para mostrar antes de reemplazar (desde Backup: preparar uno de lo que hay ahora). */
   readonly beforeReplace?: ReactNode;
 }
@@ -83,8 +103,8 @@ interface Props {
  * Restaurar un backup: elegir el archivo, la frase, ver el resumen y confirmar. Nada se escribe
  * hasta el último botón, y con datos en el dispositivo hace falta marcar «Entiendo».
  */
-export function OpenBackupFlow({ flow, beforeReplace }: Props) {
-  const { stageBackup, restoreStagedBackup, discardStagedBackup } = useSession();
+export function OpenBackupFlow({ flow, beforeReplace, mode = 'restore' }: Props) {
+  const { stageBackup, restoreStagedBackup, discardStagedBackup, openBackupForViewing } = useSession();
   const fileRef = useRef<HTMLInputElement>(null);
   const phraseRef = useRef<HTMLInputElement>(null);
   const runningRef = useRef(false);
@@ -117,12 +137,17 @@ export function OpenBackupFlow({ flow, beforeReplace }: Props) {
     runningRef.current = true;
     setBusy(true);
     try {
+      if (mode === 'view') {
+        // Al abrirse, la sesión pasa a 'viewing' y este flujo se desmonta.
+        await openBackupForViewing(file, phrase);
+        return;
+      }
       const summary = await stageBackup(file, phrase);
       setUnderstood(false);
       setDeviceOverride(null);
       flow.setSummary(summary);
     } catch (e) {
-      setError(backupErrorMessage(e));
+      setError(backupErrorMessage(e, { inTab: !detectStandalone(window) }));
     } finally {
       clearPhrase();
       runningRef.current = false;
@@ -160,7 +185,10 @@ export function OpenBackupFlow({ flow, beforeReplace }: Props) {
           <input ref={fileRef} type="file" accept=".json,application/json" disabled={busy} />
         </label>
         <PassphraseInput label="Frase del backup" name="backup-passphrase" inputRef={phraseRef} disabled={busy} />
-        <p className="hint">Es la frase que tenía la billetera el día que hiciste el backup.</p>
+        <p className="hint">
+          Es la frase que tenía la billetera el día que hiciste el backup.
+          {mode === 'view' && ' Se abre en solo lectura: no se guarda nada en este dispositivo.'}
+        </p>
         {error !== null && (
           <p className="error" role="alert">
             {error}
@@ -228,5 +256,16 @@ export function OpenBackupFlow({ flow, beforeReplace }: Props) {
         </button>
       </div>
     </section>
+  );
+}
+
+/** Después de que el auto-bloqueo cerró una consulta (F8b, decisión 7): dice por qué volviste acá. */
+export function ViewingClosedNotice() {
+  const { viewingExpired } = useSession();
+  if (!viewingExpired) return null;
+  return (
+    <p className="hint" role="status">
+      Se cerró el backup después de 5 minutos sin uso.
+    </p>
   );
 }

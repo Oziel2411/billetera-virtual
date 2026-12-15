@@ -31,6 +31,8 @@ import type { Lookups } from './MonthList';
 
 interface SummaryScreenProps {
   readonly snapshot: VaultSnapshot;
+  /** El mes en que abre. Por defecto, el de hoy; en la consulta, el del backup (F8b, decisión 6). */
+  readonly initialMonth?: YearMonth;
 }
 
 /** Meses de deuda futura que se ven sin tocar "Ver los N meses". */
@@ -329,9 +331,9 @@ interface Comparison {
   readonly result: MonthComparison;
 }
 
-export function SummaryScreen({ snapshot }: SummaryScreenProps) {
+export function SummaryScreen({ snapshot, initialMonth }: SummaryScreenProps) {
   const currentMonth = monthOf(todayIn(new Date()));
-  const [month, setMonth] = useState<YearMonth>(currentMonth);
+  const [month, setMonth] = useState<YearMonth>(initialMonth ?? currentMonth);
   const [view, setView] = useState<SummaryView>('flow');
   const lookups = useLookups(snapshot);
   const { transactions, cards, categories } = snapshot;

@@ -74,7 +74,8 @@ function ErrorLine({ guard, target }: { readonly guard: Guard; readonly target: 
 
 interface CardsScreenProps {
   readonly snapshot: VaultSnapshot;
-  readonly store: VaultStore;
+  /** `null` en modo consulta (F8b): sin Nueva tarjeta, sin editar y sin pagos. */
+  readonly store: VaultStore | null;
   /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
   readonly onBack?: () => void;
 }
@@ -125,7 +126,7 @@ interface StatementBlockProps {
   readonly transactions: readonly Transaction[];
   readonly categories: readonly Category[];
   readonly payments: readonly CardPayment[];
-  readonly store: VaultStore;
+  readonly store: VaultStore | null;
   readonly guard: Guard;
 }
 
@@ -418,11 +419,13 @@ function StatementBlock({ title, card, period, transactions, categories, payment
   }
 
   async function save(): Promise<void> {
+    if (store === null) return;
     const ok = await run(target, () => store.setStatementDates(card.id, period, closingText, dueText));
     if (ok) setEditing(false);
   }
 
   async function clear(): Promise<void> {
+    if (store === null) return;
     const ok = await run(target, () => store.clearStatementDates(card.id, period));
     if (ok) setEditing(false);
   }
@@ -454,7 +457,7 @@ function StatementBlock({ title, card, period, transactions, categories, payment
                 <span>{paymentText(payment)}</span>
                 <span className="hint">Pago del {formatDayLabel(payment.date)}</span>
               </span>
-              {confirmingDelete === payment.id ? (
+              {store === null ? null : confirmingDelete === payment.id ? (
                 <span className="payment-actions">
                   <button
                     type="button"
@@ -490,7 +493,7 @@ function StatementBlock({ title, card, period, transactions, categories, payment
           ))}
         </ul>
       )}
-      {paying ? (
+      {store === null ? null : paying ? (
         <PaymentForm
           card={card}
           period={period}
@@ -547,13 +550,13 @@ function StatementBlock({ title, card, period, transactions, categories, payment
         </div>
       )}
       <ErrorLine guard={guard} target={target} />
-      {locked && (
+      {locked && store !== null && (
         <p className="hint" id={`lock-${target}`}>
           <Icon name="lock" className="icon-inline" />
           {ownPaid ? 'Fechas fijas: tiene pagos' : 'Fechas fijas: el resumen siguiente tiene pagos'}
         </p>
       )}
-      {editing && !locked ? (
+      {store === null ? null : editing && !locked ? (
         <div className="card-edit">
           <label className="field">
             Cierre
@@ -609,7 +612,7 @@ interface CardPanelProps {
   readonly transactions: readonly Transaction[];
   readonly categories: readonly Category[];
   readonly payments: readonly CardPayment[];
-  readonly store: VaultStore;
+  readonly store: VaultStore | null;
   readonly guard: Guard;
 }
 
@@ -643,6 +646,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   }
 
   async function save(): Promise<void> {
+    if (store === null) return;
     const ok = await run(card.id, async () => {
       if (nameText !== card.name) await store.renameCard(card.id, nameText);
       if (daysChanged) {
@@ -657,6 +661,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   }
 
   async function confirm(action: 'archive' | 'delete'): Promise<void> {
+    if (store === null) return;
     await run(card.id, () => (action === 'archive' ? store.archiveCard(card.id) : store.deleteCard(card.id)));
     setConfirming(null);
   }
@@ -726,7 +731,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
 
       <ErrorLine guard={guard} target={card.id} />
 
-      {editing ? (
+      {store === null ? null : editing ? (
         <div className="card-edit">
           <input
             type="text"
@@ -879,7 +884,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
           guard={guard}
         />
       ))}
-      <NewCardForm store={store} guard={guard} />
+      {store !== null && <NewCardForm store={store} guard={guard} />}
     </main>
   );
 }

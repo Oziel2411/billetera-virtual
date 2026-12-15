@@ -25,7 +25,7 @@ import type {
 } from '../domain';
 import { EncryptedRepo, IntegrityError, newId } from '../storage';
 import type { StorageAdapter, WriteOp } from '../storage';
-import { CorruptDataError, ImportBatchError, UnsupportedDataVersionError } from './errors';
+import { CorruptDataError, ImportBatchError, ReadOnlyVaultError, UnsupportedDataVersionError } from './errors';
 
 /**
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
@@ -172,6 +172,14 @@ function isCorruption(error: unknown): boolean {
   );
 }
 
+export interface VaultStoreOptions {
+  /**
+   * Modo consulta (docs/PLAN-F8b.md §1.1): ninguna escritura llega al adapter. Todas lanzan
+   * `ReadOnlyVaultError`, y `load()` no siembra ni escribe la migración.
+   */
+  readonly readOnly?: boolean;
+}
+
 /**
  * Datos de la bóveda en memoria + persistencia cifrada. No depende de React.
  * Las escrituras se serializan: cada una valida contra el snapshot más reciente.
@@ -192,11 +200,14 @@ export class VaultStore {
   private readonly recurringRules: EncryptedRepo<RecurringRule>;
   private readonly goals: EncryptedRepo<Goal>;
   private readonly settings: EncryptedRepo<VaultSettings>;
+  private readonly readOnly: boolean;
 
   constructor(
     private readonly adapter: StorageAdapter,
     key: CryptoKey,
+    options: VaultStoreOptions = {},
   ) {
+    this.readOnly = options.readOnly === true;
     this.accounts = new EncryptedRepo(adapter, key, 'accounts', domain.parseAccount);
     this.categories = new EncryptedRepo(adapter, key, 'categories', domain.parseCategory);
     this.cards = new EncryptedRepo(adapter, key, 'cards', domain.parseCard);
@@ -218,9 +229,12 @@ export class VaultStore {
     };
   };
 
-  /** Siembra si falta el marcador `settings` y descifra todo a memoria. Falla cerrada. */
+  /**
+   * Siembra si falta el marcador `settings` y descifra todo a memoria. Falla cerrada.
+   * En solo lectura no siembra (sin `settings`, `CorruptDataError`) y migra solo en memoria.
+   */
   async load(): Promise<void> {
-    await this.seedIfNeeded();
+    if (!this.readOnly) await this.seedIfNeeded();
 
     let settings: VaultSettings | undefined;
     try {
@@ -254,8 +268,8 @@ export class VaultStore {
     // Si falla, `load()` lanza y no se escribió nada de la versión nueva.
     if (settings.dataVersion < DATA_VERSION) {
       const migrated: VaultSettings = { ...settings, dataVersion: DATA_VERSION };
-      const op = await this.settings.preparePut(migrated);
-      await this.adapter.transaction([op]);
+      // En solo lectura, la versión nueva queda solo en memoria: el adapter no se toca.
+      if (!this.readOnly) await this.persist([await this.settings.preparePut(migrated)]);
       settings = migrated;
     }
 
@@ -280,7 +294,7 @@ export class VaultStore {
    * cambia recién después de confirmar cada transacción.
    */
   exportData(): Promise<VaultExport> {
-    return this.enqueue(() => {
+    return this.enqueueRead(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
       const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules, goals } =
@@ -335,7 +349,7 @@ export class VaultStore {
 
   /** Se resuelve cuando terminan las escrituras ya encoladas (falle o no cada una). */
   whenIdle(): Promise<void> {
-    return this.enqueue(() => Promise.resolve()).catch(() => undefined);
+    return this.enqueueRead(() => Promise.resolve()).catch(() => undefined);
   }
 
   createAccount(input: AccountInput): Promise<Account> {
@@ -895,7 +909,7 @@ export class VaultStore {
       ...domain.DEFAULT_ACCOUNTS.map((account) => this.accounts.preparePut(account)),
       this.settings.preparePut({ id: domain.SETTINGS_ID, dataVersion: DATA_VERSION }),
     ]);
-    await this.adapter.transaction(ops);
+    await this.persist(ops);
   }
 
   private async loadAll<T extends { id: string }>(
@@ -914,12 +928,31 @@ export class VaultStore {
     ops: readonly WriteOp[],
     next: (current: VaultSnapshot) => VaultSnapshot,
   ): Promise<void> {
-    await this.adapter.transaction(ops);
+    await this.persist(ops);
     this.snapshot = next(this.snapshot);
     this.emit();
   }
 
+  /**
+   * La única puerta al adapter: toda escritura del store pasa por acá (commit, siembra y
+   * migración). En solo lectura lanza antes de tocarlo.
+   */
+  private persist(ops: readonly WriteOp[]): Promise<void> {
+    if (this.readOnly) return Promise.reject(new ReadOnlyVaultError());
+    return this.adapter.transaction(ops);
+  }
+
+  /**
+   * La cola de escrituras. En solo lectura rechaza antes de validar o de cifrar: todo método nuevo
+   * que la use queda bloqueado por defecto. Las lecturas usan `enqueueRead`.
+   */
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    if (this.readOnly) return Promise.reject(new ReadOnlyVaultError());
+    return this.enqueueRead(task);
+  }
+
+  /** La misma cola, sin la guardia: solo para lecturas (`exportData`, `whenIdle`). */
+  private enqueueRead<T>(task: () => Promise<T>): Promise<T> {
     const run = this.queue.then(task);
     this.queue = run.catch(() => undefined);
     return run;

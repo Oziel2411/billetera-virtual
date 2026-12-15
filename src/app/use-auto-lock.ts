@@ -3,13 +3,16 @@ import { AutoLockPolicy } from './auto-lock';
 
 const CHECK_INTERVAL_MS = 15_000;
 
-/** Conecta la política con eventos de actividad, visibilidad y un intervalo de respaldo. */
-export function useAutoLock(enabled: boolean, onLock: () => void): void {
+/**
+ * Conecta la política con eventos de actividad, visibilidad y un intervalo de respaldo.
+ * `backgroundMs`: cuánto puede estar oculta (por defecto, el de `AutoLockPolicy`).
+ */
+export function useAutoLock(enabled: boolean, onLock: () => void, backgroundMs?: number): void {
   useEffect(() => {
     if (!enabled) {
       return;
     }
-    const policy = new AutoLockPolicy();
+    const policy = new AutoLockPolicy(backgroundMs === undefined ? {} : { backgroundMs });
 
     const onActivity = () => {
       if (policy.isIdleExpired()) {
@@ -44,5 +47,5 @@ export function useAutoLock(enabled: boolean, onLock: () => void): void {
       window.removeEventListener('wheel', onActivity);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [enabled, onLock]);
+  }, [enabled, onLock, backgroundMs]);
 }

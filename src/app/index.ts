@@ -8,10 +8,13 @@ export {
   InstallGuardError,
   InvalidVaultError,
   NoVaultError,
+  ReadOnlyVaultError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from './errors';
 export { useVault } from './use-vault';
+export { useViewedBackup } from './use-viewer';
+export { detectStandalone } from './install-guard';
 export { PasskeyUnsupportedError, PrfUnavailableError, isPasskeyCancel } from './passkey-errors';
 export { passkeysSupported } from './passkey';
 export type { FaceIdStep } from './session';
