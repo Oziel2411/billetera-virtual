@@ -240,7 +240,7 @@ function tx(id: string, date: string, overrides: Partial<Transaction> = {}): Tra
 }
 
 describe('con F9 (decisión 8)', () => {
-  it('similarTransactions: misma categoría y moneda a ±3 días, sin los de la misma regla', () => {
+  it('similarTransactions: misma categoría y moneda a ±3 días, sin los cargados por una regla', () => {
     const rule = monthly();
     const found = similarTransactions(rule, d('2026-11-30'), [
       tx('cerca', '2026-12-02', { amountMinor: 1 }),
@@ -248,6 +248,7 @@ describe('con F9 (decisión 8)', () => {
       tx('usd', '2026-11-30', { currency: 'USD' }),
       tx('otra', '2026-11-30', { categoryId: 'c2' }),
       tx('propio', '2026-11-30', { recurringRuleId: 'r1' }),
+      tx('otraRegla', '2026-11-30', { recurringRuleId: 'r2' }),
       tx('mismo', '2026-11-29'),
     ]);
     expect(found.map((t) => t.id)).toStrictEqual(['mismo', 'cerca']);

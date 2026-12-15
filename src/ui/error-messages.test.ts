@@ -26,6 +26,7 @@ import {
   backupErrorMessage,
   cardErrorMessage,
   draftErrorMessage,
+  recurringErrorMessage,
   exportErrorMessage,
   faceIdSetupErrorMessage,
   faceIdUnlockErrorMessage,
@@ -72,6 +73,8 @@ const CODES: readonly ValidationCode[] = [
   'invalid-payment',
   'statement-paid',
   'already-imported',
+  'invalid-recurring',
+  'recurring-stale',
   'in-use',
   'not-found',
 ];
@@ -266,5 +269,15 @@ describe('F9: importar de Mercado Pago', () => {
     expect(unmarkErrorMessage(new ValidationError('in-use'))).toContain('borrá el movimiento');
     expect(unmarkErrorMessage(new ValidationError('not-found'))).toBe('Esa fila ya no estaba marcada.');
     expect(unmarkErrorMessage(new Error('x'))).toBe('No se pudo cambiar. Probá de nuevo.');
+  });
+});
+
+describe('F5: recurrentes', () => {
+  it('cada error de una regla tiene su mensaje, sin datos', () => {
+    expect(recurringErrorMessage(new ValidationError('recurring-stale'))).toContain('ya se resolvió');
+    expect(recurringErrorMessage(new ValidationError('invalid-recurring'))).toContain('12 meses');
+    expect(recurringErrorMessage(new ValidationError('archived-account'))).toBe('Esa cuenta está archivada.');
+    expect(recurringErrorMessage(new ValidationError('not-found'))).toBe('Esa regla ya no existe.');
+    expect(recurringErrorMessage(new Error('Alquiler 350000'))).toBe('No se pudo guardar. Probá de nuevo.');
   });
 });

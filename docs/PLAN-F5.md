@@ -131,11 +131,13 @@ export interface RecurringRule {
 ---
 
 ## 7. Desvíos de la implementación (15/12)
-1. **"Para confirmar" muestra un período por regla:** el más viejo, con "Hay N períodos atrasados más" y "Saltear los atrasados". El contador del título cuenta reglas. Como se resuelven en orden, mostrar todos a la vez solo agregaba botones que no se podían usar.
+1. **Para el OK del usuario: "Para confirmar" muestra un período por regla** (cambia cómo se ve la decisión 4, no qué hace): el más viejo, con "Hay N períodos atrasados más" y "Saltear los atrasados". El contador del título cuenta reglas. Como se resuelven en orden, mostrar todos a la vez solo agregaba botones que no se podían usar.
 2. **El nombre de la regla es su nota** (`template.note`), con el campo "Nombre (opcional)". Sin nombre, se muestra la categoría. La nota pasa al movimiento confirmado.
 3. **La categoría se elige con un `<select>`**, como en Importar (`PLAN-F9.md` §10, desvío 2), para que el formulario no sea interminable a 375px.
 4. **La etiqueta del Historial es texto** ("Efectivo · Recurrente"), en la línea del medio de pago, sin un ícono nuevo.
 5. **Editar con un "Desde" anterior no mueve el cursor hacia atrás:** lo ya resuelto no vuelve a proponerse. Uno posterior sí lo adelanta.
-6. **`similarTransactions` no cuenta los movimientos de la misma regla**, y `matchCandidates` usa `daysBetween` (nuevo en `dates.ts`, junto con `yearlyDate`).
+6. **`similarTransactions` no cuenta los movimientos cargados por ninguna regla**: dos suscripciones de la misma categoría a principio de mes se avisarían una a la otra todos los meses. Además, `matchCandidates` usa `daysBetween` (nuevo en `dates.ts`, junto con `yearlyDate`).
 7. **Los `assertCanDelete*` reciben las reglas como un parámetro opcional** (`[]` por defecto), para no tocar los tests anteriores. El store siempre las pasa.
-8. **Tests:** 554 en 33 archivos (42 nuevos): `src/domain/recurring.test.ts`, `src/app/recurring-store.test.ts` y los casos nuevos de `backup.test.ts` (v5 en los formatos 1 y 2, v5 con reglas, v6 sin la colección, v6 con una regla, v7 y la ida y vuelta completa con una regla confirmada).
+8. **Una regla borrada deja `recurringRuleId` en sus movimientos:** siguen diciendo "Recurrente" en el Historial y en Importar, y conservan el margen de ±3 días de F9. Para todo lo demás son movimientos comunes, como dice la decisión 6.
+9. **En Importar**, el candidato de una regla dice "· Recurrente" (decisión 8a).
+10. **Tests:** 558 en 35 archivos (46 nuevos): `src/domain/recurring.test.ts`, `src/app/recurring-store.test.ts`, `src/ui/recurring-text.test.ts`, los mensajes nuevos en `error-messages.test.ts` y los casos nuevos de `backup.test.ts` (v5 en los formatos 1 y 2, v5 con reglas, v6 sin la colección, v6 con una regla, v7 y la ida y vuelta completa con una regla confirmada).

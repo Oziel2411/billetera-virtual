@@ -478,6 +478,7 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                                 ¿Ya lo cargaste? {categoryLabel(categoryById.get(tx.categoryId))} {money(tx.amountMinor)} ·{' '}
                                 {formatDayLabel(tx.date)}
                                 {tx.note !== '' && ` · ${tx.note}`}
+                                {tx.recurringRuleId !== undefined && ' · Recurrente'}
                               </p>
                               <button
                                 type="button"

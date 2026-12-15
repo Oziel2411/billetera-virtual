@@ -294,7 +294,9 @@ export function withAmount(rule: RecurringRule, amountMinor: number): RecurringR
 
 /**
  * Decisión 8b: movimientos que parecen el mismo (misma categoría y moneda, a ±3 días), por ejemplo
- * importados del CSV. Es solo un aviso. Los de esta misma regla no cuentan. El más cercano primero.
+ * importados del CSV. Es solo un aviso. Los cargados por una regla (esta u otra) no cuentan: dos
+ * suscripciones de la misma categoría a principio de mes se avisarían una a la otra todos los meses.
+ * El más cercano primero.
  */
 export function similarTransactions(
   rule: RecurringRule,
@@ -305,7 +307,7 @@ export function similarTransactions(
   return transactions
     .filter(
       (tx) =>
-        tx.recurringRuleId !== rule.id &&
+        tx.recurringRuleId === undefined &&
         tx.categoryId === rule.template.categoryId &&
         tx.currency === rule.template.currency &&
         distance(tx) <= SIMILAR_DAYS,
