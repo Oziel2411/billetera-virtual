@@ -131,7 +131,7 @@ export interface RecurringRule {
 ---
 
 ## 7. Desvíos de la implementación (15/12)
-1. **Para el OK del usuario: "Para confirmar" muestra un período por regla** (cambia cómo se ve la decisión 4, no qué hace): el más viejo, con "Hay N períodos atrasados más" y "Saltear los atrasados". El contador del título cuenta reglas. Como se resuelven en orden, mostrar todos a la vez solo agregaba botones que no se podían usar.
+1. **"Para confirmar" muestra un período por regla** (cambia cómo se ve la decisión 4, no qué hace; el usuario lo aprobó el 15/12): el más viejo, con "Hay N períodos atrasados más" y "Saltear los atrasados". El contador del título cuenta reglas. Como se resuelven en orden, mostrar todos a la vez solo agregaba botones que no se podían usar.
 2. **El nombre de la regla es su nota** (`template.note`), con el campo "Nombre (opcional)". Sin nombre, se muestra la categoría. La nota pasa al movimiento confirmado.
 3. **La categoría se elige con un `<select>`**, como en Importar (`PLAN-F9.md` §10, desvío 2), para que el formulario no sea interminable a 375px.
 4. **La etiqueta del Historial es texto** ("Efectivo · Recurrente"), en la línea del medio de pago, sin un ícono nuevo.
