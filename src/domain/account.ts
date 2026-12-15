@@ -1,3 +1,5 @@
+import { rulesUse } from './recurring';
+import type { RecurringRule } from './recurring';
 import { ValidationError } from './errors';
 import { CURRENCIES } from './money';
 import type { Currency } from './money';
@@ -66,7 +68,12 @@ export function archiveAccount(account: Account): Account {
   return { ...account, archived: true };
 }
 
-/** Una cuenta referenciada por movimientos no se borra: se archiva. */
-export function assertCanDeleteAccount(id: string, transactions: readonly Transaction[]): void {
+/** Una cuenta referenciada por movimientos o por reglas recurrentes no se borra: se archiva. */
+export function assertCanDeleteAccount(
+  id: string,
+  transactions: readonly Transaction[],
+  rules: readonly RecurringRule[] = [],
+): void {
   if (transactions.some((tx) => tx.source.kind === 'account' && tx.source.accountId === id)) throw new ValidationError('in-use');
+  if (rulesUse(rules, (t) => t.source.kind === 'account' && t.source.accountId === id)) throw new ValidationError('in-use');
 }

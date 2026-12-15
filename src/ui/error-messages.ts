@@ -58,6 +58,9 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'invalid-payment': 'Revisá el pago: montos y cotización mayores a 0.',
   'statement-paid': 'Ese resumen tiene pagos: borralos antes de cambiar las fechas.',
   'already-imported': 'Eso ya se importó o ya está vinculado. Volvé a abrir el archivo.',
+  'invalid-recurring':
+    'Revisá la regla: el día va de 1 a 31, con tarjeta solo gastos en un pago, y "Desde" como mucho 12 meses atrás.',
+  'recurring-stale': 'Ese período ya se resolvió. Fijate en la lista: no se cargó nada de nuevo.',
   'in-use': 'Está en uso: archivalo en lugar de borrarlo.',
   'not-found': 'No se encontró el elemento.',
 };
@@ -270,6 +273,10 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
       return VALIDATION_MESSAGES['statement-paid'];
     case 'already-imported':
       return VALIDATION_MESSAGES['already-imported'];
+    case 'invalid-recurring':
+      return VALIDATION_MESSAGES['invalid-recurring'];
+    case 'recurring-stale':
+      return VALIDATION_MESSAGES['recurring-stale'];
     case 'not-found':
       return 'Ese movimiento ya no existe.';
     case 'name-required':
@@ -289,6 +296,15 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
 export function transactionErrorMessage(error: unknown, action: TransactionAction = 'save'): string {
   if (error instanceof ValidationError) return validationMessage(error.code, action);
   return GENERIC_MESSAGES[action];
+}
+
+/** Errores del store al crear, editar o resolver reglas recurrentes. Nunca incluye `error.message`. */
+export function recurringErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    if (error.code === 'not-found') return 'Esa regla ya no existe.';
+    return VALIDATION_MESSAGES[error.code];
+  }
+  return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
 }
 
 /** Errores del store al operar con tarjetas o sus resúmenes. Nunca incluye `error.message`. */

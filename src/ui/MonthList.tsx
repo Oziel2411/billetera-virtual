@@ -189,6 +189,7 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
             <Icon name="credit-card" className="icon-inline" />
           )}
           {sourceLabel(row, lookups)}
+          {tx.recurringRuleId !== undefined && ' · Recurrente'}
         </span>
         {line !== null && <span className="tx-installments">{line}</span>}
       </div>

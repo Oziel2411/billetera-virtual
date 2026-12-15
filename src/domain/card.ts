@@ -1,3 +1,5 @@
+import { rulesUse } from './recurring';
+import type { RecurringRule } from './recurring';
 import { addDays, compareDates, isLocalDate, isYearMonth, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import { ValidationError } from './errors';
@@ -112,17 +114,19 @@ export function archiveCard(card: Card): Card {
 }
 
 /**
- * Una tarjeta referenciada por compras o por pagos no se borra: se archiva. Las compras con cuenta
+ * Una tarjeta referenciada por compras, por pagos o por reglas recurrentes no se borra: se archiva. Las compras con cuenta
  * no cuentan.
  */
 export function assertCanDeleteCard(
   id: string,
   transactions: readonly Transaction[],
   payments: readonly CardPayment[],
+  rules: readonly RecurringRule[] = [],
 ): void {
   if (
     transactions.some((tx) => tx.source.kind === 'card' && tx.source.cardId === id) ||
-    payments.some((payment) => payment.cardId === id)
+    payments.some((payment) => payment.cardId === id) ||
+    rulesUse(rules, (t) => t.source.kind === 'card' && t.source.cardId === id)
   ) {
     throw new ValidationError('in-use');
   }

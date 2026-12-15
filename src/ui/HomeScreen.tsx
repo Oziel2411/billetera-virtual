@@ -8,11 +8,13 @@ import { ImportScreen } from './ImportScreen';
 import { Icon } from './icons';
 import type { IconName } from './icons';
 import { QuickEntry } from './QuickEntry';
+import { RecurringDue } from './RecurringDue';
+import { RecurringScreen } from './RecurringScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { SummaryScreen } from './SummaryScreen';
 import { resetViewport } from './viewport';
 
-type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings';
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings' | 'recurring';
 
 /** Las pestañas del menú. Ajustes no es una: va arriba, al lado de Bloquear (docs/PLAN-F9.md, decisión 8). */
 const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
@@ -114,7 +116,20 @@ export function HomeScreen() {
             </button>
           </div>
         )}
+        {/* F5: lo vencido de las reglas, arriba (docs/PLAN-F5.md, decisión 7). Sin menú nuevo. */}
+        {!staged && <RecurringDue snapshot={snapshot} store={store} />}
         <QuickEntry snapshot={snapshot} store={store} />
+        {!staged && (
+          <button
+            type="button"
+            className="secondary recurring-open"
+            onClick={() => {
+              go('recurring');
+            }}
+          >
+            Recurrentes
+          </button>
+        )}
       </main>
 
       {module === 'history' && <HistoryScreen snapshot={snapshot} store={store} />}
@@ -124,6 +139,15 @@ export function HomeScreen() {
       {/* Como Cargar, queda montada y oculta: lo que estabas resolviendo no se pierde al mirar otra pestaña. */}
       <ImportScreen snapshot={snapshot} store={store} hidden={module !== 'import'} />
       {module === 'settings' && <SettingsScreen />}
+      {module === 'recurring' && (
+        <RecurringScreen
+          snapshot={snapshot}
+          store={store}
+          onBack={() => {
+            go('entry');
+          }}
+        />
+      )}
     </>
   );
 }

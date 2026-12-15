@@ -377,15 +377,16 @@ describe('VaultStore: tarjetas, cuotas, pagos y versiones de datos', () => {
     expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
   }
 
-  it('una bóveda nueva siembra la versión actual (5) y los mismos 19 registros', async () => {
+  it('una bóveda nueva siembra la versión actual (6) y los mismos 19 registros', async () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
     expect(await adapter.countRecords()).toBe(19);
     expect(store.getSnapshot().cards).toStrictEqual([]);
     expect(store.getSnapshot().cardPayments).toStrictEqual([]);
-    expect(DATA_VERSION).toBe(5);
-    expect((await readSettings(adapter))['dataVersion']).toBe(5);
+    expect(store.getSnapshot().recurringRules).toStrictEqual([]);
+    expect(DATA_VERSION).toBe(6);
+    expect((await readSettings(adapter))['dataVersion']).toBe(6);
   });
 
   it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {
@@ -1087,7 +1088,7 @@ describe('VaultStore: importación de Mercado Pago (F9)', () => {
     await expectRoundTrip(store, name);
   });
 
-  it('una bóveda v4 (sin importRows) carga, migra a v5 y conserva claves desconocidas', async () => {
+  it('una bóveda v4 (sin importRows) carga, migra a la actual y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     const seeded = new VaultStore(adapter, key);
     await seeded.load();
@@ -1097,7 +1098,7 @@ describe('VaultStore: importación de Mercado Pago (F9)', () => {
     await store.load();
     expect(store.getSnapshot().importRows).toStrictEqual([]);
     const after = await readSettings(adapter);
-    expect(after['dataVersion']).toBe(5);
+    expect(after['dataVersion']).toBe(DATA_VERSION);
     expect(after['futuro']).toStrictEqual({ x: 1 });
     await store.importBatch({ accountId: mpAccountId, decisions: [{ kind: 'ignore', rows: [qr] }] });
     await expectRoundTrip(store, name);

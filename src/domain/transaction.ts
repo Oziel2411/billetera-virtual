@@ -32,6 +32,8 @@ export interface Transaction {
   readonly categoryId: string;
   readonly note: string;
   readonly source: TransactionSource;
+  /** La regla recurrente que lo cargó (F5). Opcional: los movimientos comunes no lo tienen. */
+  readonly recurringRuleId?: string;
 }
 
 export interface TransactionInput {
@@ -50,7 +52,8 @@ export interface TransactionContext {
   readonly categories: readonly Category[];
 }
 
-function parseSource(source: Record<string, unknown>): TransactionSource {
+/** Valida la fuente de un registro guardado (movimiento o plantilla de una regla). Preserva las claves desconocidas. */
+export function parseTransactionSource(source: Record<string, unknown>): TransactionSource {
   const kind = readOneOf(source, 'transaction.source', 'kind', ['account', 'card'] as const);
   if (kind === 'account') {
     return { ...source, kind, accountId: readString(source, 'transaction.source', 'accountId') };
@@ -79,6 +82,11 @@ export function parseTransaction(value: unknown): Transaction {
     if (error instanceof InvalidDateError) throw new InvalidEntityError('transaction', 'date');
     throw error;
   }
+  if (Object.hasOwn(value, 'recurringRuleId')) {
+    if (readString(value, 'transaction', 'recurringRuleId') === '') {
+      throw new InvalidEntityError('transaction', 'recurringRuleId');
+    }
+  }
   return {
     ...value,
     id: readString(value, 'transaction', 'id'),
@@ -87,7 +95,7 @@ export function parseTransaction(value: unknown): Transaction {
     currency: readOneOf(value, 'transaction', 'currency', CURRENCIES),
     categoryId: readString(value, 'transaction', 'categoryId'),
     note: readString(value, 'transaction', 'note'),
-    source: parseSource(source),
+    source: parseTransactionSource(source),
   };
 }
 

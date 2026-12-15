@@ -19,6 +19,8 @@ export type ValidationCode =
   | 'invalid-payment'
   | 'statement-paid'
   | 'already-imported'
+  | 'invalid-recurring'
+  | 'recurring-stale'
   | 'in-use'
   | 'not-found';
 

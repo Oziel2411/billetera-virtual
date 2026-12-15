@@ -101,6 +101,8 @@ function collectionOf(data: VaultExport, name: BackupCollection): readonly unkno
       return data.cardPayments;
     case 'importRows':
       return data.importRows;
+    case 'recurringRules':
+      return data.recurringRules;
     default: {
       const _exhaustive: never = name;
       return _exhaustive;

@@ -200,3 +200,25 @@ export function instantToLocal(text: string, timeZone: string = DEFAULT_TIME_ZON
   const time = `${pick('hour')}:${pick('minute')}`;
   return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time) ? { date, time } : null;
 }
+
+/**
+ * Fecha del día `day` (ajustado al largo del mes) del mes `month` (1..12) de `year`: el 29 de
+ * febrero es el 28 en un año no bisiesto. `null` si algo es inválido o cae fuera de 2000–2100.
+ */
+export function yearlyDate(year: number, month: number, day: number): LocalDate | null {
+  if (!Number.isSafeInteger(year) || !Number.isSafeInteger(month) || month < 1 || month > 12) return null;
+  const text = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+  return isYearMonth(text) ? dateIn(text, day) : null;
+}
+
+function utcDays(date: LocalDate): number {
+  const year = parseInt(date.slice(0, 4), 10);
+  const month = parseInt(date.slice(5, 7), 10);
+  const day = parseInt(date.slice(8, 10), 10);
+  return Date.UTC(year, month - 1, day) / 86_400_000;
+}
+
+/** Días de `a` a `b` (negativo si `b` es anterior). */
+export function daysBetween(a: LocalDate, b: LocalDate): number {
+  return Math.round(utcDays(b) - utcDays(a));
+}

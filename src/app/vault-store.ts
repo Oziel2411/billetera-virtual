@@ -14,6 +14,8 @@ import type {
   LocalDate,
   MpRow,
   PaymentInput,
+  RecurringRule,
+  RuleInput,
   Transaction,
   TransactionInput,
   YearMonth,
@@ -24,9 +26,17 @@ import { CorruptDataError, ImportBatchError, UnsupportedDataVersionError } from 
 
 /**
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
- * 5: filas importadas de Mercado Pago, `importRows` (F9).
+ * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
  */
-export const DATA_VERSION = 5;
+export const DATA_VERSION = 6;
+
+/** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
+export interface ConfirmOccurrenceInput {
+  readonly amountMinor: number;
+  /** `YYYY-MM-DD`. Por defecto, la fecha del período. */
+  readonly date: string;
+  readonly note: string;
+}
 
 /** Una decisión sobre filas de un reporte (docs/PLAN-F9.md §3 y §4). */
 export type ImportDecisionInput =
@@ -78,6 +88,8 @@ export interface VaultSnapshot {
   readonly cardPayments: readonly CardPayment[];
   /** Filas de reportes ya procesadas (F9). El nombre es el de la colección: lo exige el backup. */
   readonly importRows: readonly ImportRow[];
+  /** Reglas recurrentes (F5). El nombre es el de la colección: lo exige el backup. */
+  readonly recurringRules: readonly RecurringRule[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
 }
@@ -99,6 +111,7 @@ export interface VaultExport {
   readonly transactions: readonly Transaction[];
   readonly cardPayments: readonly CardPayment[];
   readonly importRows: readonly ImportRow[];
+  readonly recurringRules: readonly RecurringRule[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
@@ -124,6 +137,7 @@ const EMPTY: VaultSnapshot = {
   transactions: [],
   cardPayments: [],
   importRows: [],
+  recurringRules: [],
   lastBackupOn: null,
 };
 
@@ -167,6 +181,7 @@ export class VaultStore {
   private readonly transactions: EncryptedRepo<Transaction>;
   private readonly cardPayments: EncryptedRepo<CardPayment>;
   private readonly importRows: EncryptedRepo<ImportRow>;
+  private readonly recurringRules: EncryptedRepo<RecurringRule>;
   private readonly settings: EncryptedRepo<VaultSettings>;
 
   constructor(
@@ -179,6 +194,7 @@ export class VaultStore {
     this.transactions = new EncryptedRepo(adapter, key, 'transactions', domain.parseTransaction);
     this.cardPayments = new EncryptedRepo(adapter, key, 'cardPayments', domain.parsePayment);
     this.importRows = new EncryptedRepo(adapter, key, 'importRows', domain.parseImportRow);
+    this.recurringRules = new EncryptedRepo(adapter, key, 'recurringRules', domain.parseRule);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -216,6 +232,9 @@ export class VaultStore {
     const importRows = await this.loadAll('importRows', this.importRows);
     // Invariante: no hay filas importadas en una bóveda anterior a la versión 5 (F9).
     if (settings.dataVersion < 5 && importRows.length > 0) throw new CorruptDataError('importRows');
+    const recurringRules = await this.loadAll('recurringRules', this.recurringRules);
+    // Invariante: no hay reglas recurrentes en una bóveda anterior a la versión 6 (F5).
+    if (settings.dataVersion < 6 && recurringRules.length > 0) throw new CorruptDataError('recurringRules');
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -235,6 +254,7 @@ export class VaultStore {
       transactions,
       cardPayments,
       importRows,
+      recurringRules,
       lastBackupOn: settings.lastBackupOn ?? null,
     };
     this.emit();
@@ -249,8 +269,17 @@ export class VaultStore {
     return this.enqueue(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions, cardPayments, importRows } = this.snapshot;
-      return Promise.resolve({ settings, accounts, categories, cards, transactions, cardPayments, importRows });
+      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules } = this.snapshot;
+      return Promise.resolve({
+        settings,
+        accounts,
+        categories,
+        cards,
+        transactions,
+        cardPayments,
+        importRows,
+        recurringRules,
+      });
     });
   }
 
@@ -327,7 +356,7 @@ export class VaultStore {
   deleteAccount(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.accounts, id);
-      domain.assertCanDeleteAccount(id, this.snapshot.transactions);
+      domain.assertCanDeleteAccount(id, this.snapshot.transactions, this.snapshot.recurringRules);
       await this.commit([this.accounts.prepareDelete(id)], (s) => ({
         ...s,
         accounts: removeById(s.accounts, id),
@@ -374,7 +403,12 @@ export class VaultStore {
   deleteCard(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.cards, id);
-      domain.assertCanDeleteCard(id, this.snapshot.transactions, this.snapshot.cardPayments);
+      domain.assertCanDeleteCard(
+        id,
+        this.snapshot.transactions,
+        this.snapshot.cardPayments,
+        this.snapshot.recurringRules,
+      );
       await this.commit([this.cards.prepareDelete(id)], (s) => ({
         ...s,
         cards: removeById(s.cards, id),
@@ -460,7 +494,7 @@ export class VaultStore {
   deleteCategory(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.categories, id);
-      domain.assertCanDeleteCategory(id, this.snapshot.transactions);
+      domain.assertCanDeleteCategory(id, this.snapshot.transactions, this.snapshot.recurringRules);
       await this.commit([this.categories.prepareDelete(id)], (s) => ({
         ...s,
         categories: removeById(s.categories, id),
@@ -659,6 +693,104 @@ export class VaultStore {
         importRows: removeById(s.importRows, id),
       }));
     });
+  }
+
+  /** Una regla nueva (docs/PLAN-F5.md). `now` fija "hoy" para el tope de "Desde". */
+  createRule(input: RuleInput, now: Date): Promise<RecurringRule> {
+    return this.enqueue(async () => {
+      const rule = domain.createRule(newId(), input, this.snapshot, domain.todayIn(now));
+      const op = await this.recurringRules.preparePut(rule);
+      await this.commit([op], (s) => ({ ...s, recurringRules: [...s.recurringRules, rule] }));
+      return rule;
+    });
+  }
+
+  /** Cambia solo lo que viene: los movimientos ya cargados no se tocan (decisión 6). */
+  updateRule(id: string, input: RuleInput, now: Date): Promise<RecurringRule> {
+    return this.enqueue(async () => {
+      const rule = domain.updateRule(
+        findOrThrow(this.snapshot.recurringRules, id),
+        input,
+        this.snapshot,
+        domain.todayIn(now),
+      );
+      return this.saveRule(rule);
+    });
+  }
+
+  pauseRule(id: string): Promise<RecurringRule> {
+    return this.enqueue(async () => this.saveRule(domain.pauseRule(findOrThrow(this.snapshot.recurringRules, id))));
+  }
+
+  /** Al reanudar no se proponen los períodos de la pausa. */
+  resumeRule(id: string, now: Date): Promise<RecurringRule> {
+    return this.enqueue(async () =>
+      this.saveRule(domain.resumeRule(findOrThrow(this.snapshot.recurringRules, id), domain.todayIn(now))),
+    );
+  }
+
+  /** Borra la regla. Sus movimientos quedan como movimientos comunes (decisión 6). */
+  deleteRule(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.recurringRules, id);
+      await this.commit([this.recurringRules.prepareDelete(id)], (s) => ({
+        ...s,
+        recurringRules: removeById(s.recurringRules, id),
+      }));
+    });
+  }
+
+  /**
+   * Confirma un período vencido: en una sola transacción, el movimiento (con `recurringRuleId`) y la
+   * regla con el cursor avanzado y el monto confirmado (decisión 3). Si el período ya se resolvió,
+   * `recurring-stale` y no se escribe nada: confirmar dos veces no duplica.
+   */
+  confirmOccurrence(
+    ruleId: string,
+    period: string,
+    input: ConfirmOccurrenceInput,
+    now: Date,
+  ): Promise<Transaction> {
+    return this.enqueue(async () => {
+      const current = findOrThrow(this.snapshot.recurringRules, ruleId);
+      const advanced = domain.advanceRule(current, period, domain.todayIn(now));
+      const created = domain.createTransaction(
+        newId(),
+        { ...current.template, amountMinor: input.amountMinor, date: input.date, note: input.note },
+        this.snapshot,
+      );
+      const tx: Transaction = { ...created, recurringRuleId: current.id };
+      const rule = domain.withAmount(advanced, tx.amountMinor);
+      const ops = await Promise.all([this.transactions.preparePut(tx), this.recurringRules.preparePut(rule)]);
+      await this.commit(ops, (s) => ({
+        ...s,
+        transactions: [...s.transactions, tx],
+        recurringRules: replaceById(s.recurringRules, rule),
+      }));
+      return tx;
+    });
+  }
+
+  /** Saltea un período vencido: no se carga nada y el cursor avanza. */
+  skipOccurrence(ruleId: string, period: string, now: Date): Promise<RecurringRule> {
+    return this.enqueue(async () =>
+      this.saveRule(
+        domain.advanceRule(findOrThrow(this.snapshot.recurringRules, ruleId), period, domain.todayIn(now)),
+      ),
+    );
+  }
+
+  /** "Saltear los atrasados": deja solo el último período vencido (decisión 4). */
+  skipOverdue(ruleId: string, now: Date): Promise<RecurringRule> {
+    return this.enqueue(async () =>
+      this.saveRule(domain.skipOverdue(findOrThrow(this.snapshot.recurringRules, ruleId), domain.todayIn(now))),
+    );
+  }
+
+  private async saveRule(rule: RecurringRule): Promise<RecurringRule> {
+    const op = await this.recurringRules.preparePut(rule);
+    await this.commit([op], (s) => ({ ...s, recurringRules: replaceById(s.recurringRules, rule) }));
+    return rule;
   }
 
   private async saveCard(card: Card): Promise<Card> {

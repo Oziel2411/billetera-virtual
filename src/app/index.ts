@@ -17,6 +17,7 @@ export { passkeysSupported } from './passkey';
 export type { FaceIdStep } from './session';
 export { DATA_VERSION, VaultStore } from './vault-store';
 export type {
+  ConfirmOccurrenceInput,
   ImportBatchInput,
   ImportBatchResult,
   ImportDecisionInput,

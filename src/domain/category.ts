@@ -1,3 +1,5 @@
+import { rulesUse } from './recurring';
+import type { RecurringRule } from './recurring';
 import { ValidationError } from './errors';
 import type { Transaction } from './transaction';
 import {
@@ -81,7 +83,12 @@ export function archiveCategory(category: Category): Category {
   return { ...category, archived: true };
 }
 
-/** Una categoría referenciada por movimientos no se borra: se archiva. */
-export function assertCanDeleteCategory(id: string, transactions: readonly Transaction[]): void {
+/** Una categoría referenciada por movimientos o por reglas recurrentes no se borra: se archiva. */
+export function assertCanDeleteCategory(
+  id: string,
+  transactions: readonly Transaction[],
+  rules: readonly RecurringRule[] = [],
+): void {
   if (transactions.some((tx) => tx.categoryId === id)) throw new ValidationError('in-use');
+  if (rulesUse(rules, (t) => t.categoryId === id)) throw new ValidationError('in-use');
 }

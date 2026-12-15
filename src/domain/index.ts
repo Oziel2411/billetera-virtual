@@ -94,3 +94,28 @@ export {
 export type { HistoryFilter, HistorySearch, SearchMonth, SearchResult, SourceKey } from './history';
 export { monthSummary, percentOf, summaryCurrencies } from './summary';
 export type { CategoryShare, CurrencySummary, MonthSummary, SourceShare } from './summary';
+export { daysBetween, yearlyDate } from './dates';
+export {
+  MAX_DUE_PER_RULE,
+  MAX_START_BACK_MONTHS,
+  RECURRING_FREQUENCIES,
+  SIMILAR_DAYS,
+  advanceRule,
+  createRule,
+  dueOccurrences,
+  firstPeriodFrom,
+  isPeriod,
+  nextOccurrenceDate,
+  occurrenceDate,
+  parseRule,
+  pauseRule,
+  resumeRule,
+  ruleLabel,
+  shiftPeriod,
+  similarTransactions,
+  skipOverdue,
+  updateRule,
+  withAmount,
+} from './recurring';
+export type { Occurrence, RecurringFrequency, RecurringRule, RecurringSchedule, RecurringTemplate, RuleInput } from './recurring';
+export { parseTransactionSource } from './transaction';

@@ -1,8 +1,8 @@
 // Conciliación de un reporte con lo ya cargado (docs/PLAN-F9.md §3). Puro.
 import type { Category } from './category';
-import { addDays } from './dates';
-import type { LocalDate } from './dates';
+import { daysBetween } from './dates';
 import { isLinked, keyParts } from './import-row';
+import { SIMILAR_DAYS } from './recurring';
 import type { ImportRow } from './import-row';
 import type { MpReport, MpRow } from './mp-report';
 import type { Transaction } from './transaction';
@@ -102,7 +102,8 @@ export function classifyRows(report: MpReport, importRows: readonly ImportRow[])
 
 /**
  * Movimientos que pueden ser la misma operación (decisión 5): con cuenta y en ARS, del tipo de
- * categoría que corresponde al sentido, mismo monto, a ±1 día, y sin vincular. El de fecha más
+ * categoría que corresponde al sentido, mismo monto, a ±1 día (±3 si lo cargó una regla recurrente,
+ * docs/PLAN-F5.md decisión 8a), y sin vincular. El de fecha más
  * cercana primero. Nunca se vinculan solos: el usuario confirma.
  */
 export function matchCandidates(
@@ -113,12 +114,10 @@ export function matchCandidates(
 ): Transaction[] {
   const kind = row.direction === 'out' ? 'expense' : 'income';
   const kindOf = new Map(categories.map((category) => [category.id, category.kind]));
-  const before = addDays(row.date, -1);
-  const after = addDays(row.date, 1);
-  const distance = (date: LocalDate): number | null => {
-    if (date === row.date) return 0;
-    if (date === before || date === after) return 1;
-    return null;
+  const distance = (tx: Transaction): number | null => {
+    const days = Math.abs(daysBetween(row.date, tx.date));
+    const max = tx.recurringRuleId === undefined ? 1 : SIMILAR_DAYS;
+    return days <= max ? days : null;
   };
   return transactions
     .filter(
@@ -127,11 +126,11 @@ export function matchCandidates(
         tx.currency === 'ARS' &&
         tx.amountMinor === row.amountMinor &&
         kindOf.get(tx.categoryId) === kind &&
-        distance(tx.date) !== null &&
+        distance(tx) !== null &&
         !linkedIds.has(tx.id),
     )
     .sort((a, b) => {
-      const byDistance = (distance(a.date) ?? 2) - (distance(b.date) ?? 2);
+      const byDistance = (distance(a) ?? 0) - (distance(b) ?? 0);
       if (byDistance !== 0) return byDistance;
       return a.id < b.id ? -1 : 1;
     });
