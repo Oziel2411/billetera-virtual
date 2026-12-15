@@ -21,7 +21,10 @@ const SEARCH_LIMIT = 200;
 
 interface HistoryScreenProps {
   readonly snapshot: VaultSnapshot;
-  readonly store: VaultStore;
+  /** `null` en modo consulta (F8b): sin editor, sin Editar y sin Borrar. */
+  readonly store: VaultStore | null;
+  /** El mes en que abre. Por defecto, el de hoy; en la consulta, el del backup (F8b, decisión 6). */
+  readonly initialMonth?: YearMonth;
 }
 
 interface Option<T extends string> {
@@ -46,8 +49,8 @@ function joinMonths(periods: readonly YearMonth[]): string {
   return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1] ?? ''}`;
 }
 
-export function HistoryScreen({ snapshot, store }: HistoryScreenProps) {
-  const [month, setMonth] = useState<YearMonth>(() => monthOf(todayIn(new Date())));
+export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenProps) {
+  const [month, setMonth] = useState<YearMonth>(() => initialMonth ?? monthOf(todayIn(new Date())));
   const [query, setQuery] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [sourceKey, setSourceKey] = useState<SourceKey | null>(null);
@@ -130,6 +133,9 @@ export function HistoryScreen({ snapshot, store }: HistoryScreenProps) {
     editingId === null ? null : (snapshot.transactions.find((tx) => tx.id === editingId) ?? null);
   // Se estaba editando y el movimiento ya no está (por ejemplo, después de un restore).
   const lost = editingId !== null && editing === null;
+  // En modo consulta no hay editor ni borrado: las filas van sin botones.
+  const rowDelete = store === null ? null : deleting;
+  const onEdit = store === null ? null : openEditor;
 
   function touch(): void {
     setStatus(null);
@@ -167,7 +173,7 @@ export function HistoryScreen({ snapshot, store }: HistoryScreenProps) {
     setSourceKey(null);
   }
 
-  if (editing !== null) {
+  if (editing !== null && store !== null) {
     const paid = paidPeriodsOf(editing, snapshot.cards, snapshot.cardPayments);
     return (
       <main className="history-screen">
@@ -309,8 +315,8 @@ export function HistoryScreen({ snapshot, store }: HistoryScreenProps) {
           transactions={filtered}
           filterLabel={filterLabel}
           lookups={lookups}
-          deleting={deleting}
-          onEdit={openEditor}
+          deleting={rowDelete}
+          onEdit={onEdit}
         />
       ) : (
         <section className="search-results" aria-label="Resultados de la búsqueda">
@@ -337,8 +343,8 @@ export function HistoryScreen({ snapshot, store }: HistoryScreenProps) {
                   rows={day.rows}
                   inSearch
                   lookups={lookups}
-                  deleting={deleting}
-                  onEdit={openEditor}
+                  deleting={rowDelete}
+                  onEdit={onEdit}
                 />
               ))}
             </div>

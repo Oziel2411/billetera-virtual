@@ -3,7 +3,7 @@ import type { SyntheticEvent } from 'react';
 import { useSession } from '../app';
 import { MIN_PASSPHRASE_CODEPOINTS, normalizePassphrase, passphraseLength } from '../crypto';
 import { setupErrorMessage } from './error-messages';
-import { OpenBackupFlow, useBackupFlow } from './OpenBackupFlow';
+import { OpenBackupFlow, ViewingClosedNotice, useBackupFlow } from './OpenBackupFlow';
 import { PassphraseInput } from './PassphraseInput';
 import { lengthStatusFromCount } from './passphrase-hint';
 
@@ -64,8 +64,8 @@ export function SetupScreen() {
   if (flow.isOpen) {
     return (
       <main>
-        <h1>Restaurar un backup</h1>
-        <OpenBackupFlow flow={flow} />
+        <h1>{flow.mode === 'view' ? 'Ver un backup' : 'Restaurar un backup'}</h1>
+        <OpenBackupFlow flow={flow} mode={flow.mode} />
       </main>
     );
   }
@@ -126,6 +126,10 @@ export function SetupScreen() {
         <button type="button" className="link-button" disabled={busy} onClick={flow.open}>
           Restaurar un backup
         </button>
+        <button type="button" className="link-button" disabled={busy} onClick={flow.openView}>
+          Ver un backup
+        </button>
+        <ViewingClosedNotice />
       </nav>
     </main>
   );

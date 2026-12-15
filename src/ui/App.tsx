@@ -3,8 +3,10 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { HomeScreen } from './HomeScreen';
 import { InstallScreen } from './InstallScreen';
 import { SetupScreen } from './SetupScreen';
+import { StorageUnavailableScreen } from './StorageUnavailableScreen';
 import { UnlockScreen } from './UnlockScreen';
 import { UpdatePrompt } from './UpdatePrompt';
+import { ViewerScreen } from './ViewerScreen';
 
 function Screen() {
   const { status } = useSession();
@@ -29,16 +31,10 @@ function Screen() {
           <p role="status">Restaurando…</p>
         </main>
       );
+    case 'viewing':
+      return <ViewerScreen />;
     case 'storage-unavailable':
-      return (
-        <main>
-          <h1>Almacenamiento no disponible</h1>
-          <p className="error" role="alert">
-            No se pudo abrir el almacenamiento del navegador. Si estás en una pestaña privada,
-            abrí la app desde el ícono de inicio.
-          </p>
-        </main>
-      );
+      return <StorageUnavailableScreen />;
   }
 }
 

@@ -71,6 +71,15 @@ export class UnsupportedDataVersionError extends Error {
   }
 }
 
+/** Escritura en un backup abierto en modo consulta (docs/PLAN-F8b.md): no llega al adapter. */
+export class ReadOnlyVaultError extends Error {
+  override readonly name = 'ReadOnlyVaultError';
+
+  constructor() {
+    super('El backup está abierto en solo lectura.');
+  }
+}
+
 /**
  * Una decisión del lote de importación no pasó la validación (docs/PLAN-F9.md §4). No se guardó nada
  * del lote. Lleva la fila, para que la pantalla diga cuál ("la de las 23:30 del sáb 6 dic").

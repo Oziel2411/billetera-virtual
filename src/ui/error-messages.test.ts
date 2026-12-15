@@ -6,6 +6,7 @@ import {
   InstallGuardError,
   InvalidVaultError,
   PrfUnavailableError,
+  ReadOnlyVaultError,
   UnsupportedDataVersionError,
   WrongPassphraseError,
 } from '../app';
@@ -180,6 +181,26 @@ describe('mensajes de backup', () => {
     );
     expect(backupErrorMessage(new UnsupportedDataVersionError())).toBe(
       backupErrorMessage(new UnsupportedBackupFormatError()),
+    );
+  });
+
+  it('modo consulta (F8b): ReadOnlyVaultError y la versión más nueva en una pestaña tienen su texto', () => {
+    const readOnly = new ReadOnlyVaultError();
+    readOnly.message = 'secreto 123456';
+    expect(backupErrorMessage(readOnly)).toBe('Estás viendo un backup: no se puede modificar.');
+    for (const error of [new UnsupportedDataVersionError(), new UnsupportedBackupFormatError()]) {
+      error.message = 'secreto 123456';
+      const inTab = backupErrorMessage(error, { inTab: true });
+      expect(inTab, error.name).toBe(
+        'Este backup es de una versión más nueva de la app. Tocá «Actualizar» en el aviso de versión nueva (si no aparece, recargá la página) y probá de nuevo.',
+      );
+      expect(backupErrorMessage(error), error.name).toBe(
+        'Este backup es de una versión más nueva de la app. Actualizala y probá de nuevo.',
+      );
+    }
+    // En una pestaña, el resto de los mensajes no cambia.
+    expect(backupErrorMessage(new WrongPassphraseError(), { inTab: true })).toBe(
+      backupErrorMessage(new WrongPassphraseError()),
     );
   });
 

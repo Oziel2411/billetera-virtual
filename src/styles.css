@@ -1696,3 +1696,39 @@ select optgroup {
   justify-self: start;
   min-height: var(--touch);
 }
+
+/* F8b: un backup en modo consulta (docs/PLAN-F8b.md, decisiones 3, 5 y 9) */
+.viewer-title {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.viewer-title .app-name {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.viewer-note {
+  margin: 0;
+}
+
+.module-nav.viewer-nav {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.viewer-entry {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  margin-top: 1.5rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.viewer-entry h2,
+.viewer-entry p {
+  margin: 0;
+}
