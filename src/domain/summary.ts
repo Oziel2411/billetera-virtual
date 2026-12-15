@@ -5,7 +5,8 @@ import { sourceKeyOf } from './history';
 import type { SourceKey } from './history';
 import { CURRENCIES } from './money';
 import type { Currency } from './money';
-import { monthView } from './queries';
+import { monthTotals, monthView, transactionsOfMonth } from './queries';
+import type { MonthTotals } from './queries';
 import type { Transaction } from './transaction';
 
 export interface CategoryShare {
@@ -71,17 +72,69 @@ interface Accumulator {
 }
 
 /**
- * Resumen del mes en vista *flujo*: se deriva de `monthView`, así suma exactamente lo mismo que la lista.
- * Una fila sin cargos (cuenta o tarjeta inexistente) suma su total; una compra con tarjeta suma sus cargos del
- * mes; los cargos de compras de otros meses también. Puede lanzar RangeError si los totales desbordan.
+ * Cómo suman las compras con tarjeta: *flujo*, cada cargo en el mes de su resumen (como la lista del mes);
+ * *consumo*, la compra entera en el mes de su fecha, aunque sea en cuotas.
+ */
+export type SummaryView = 'flow' | 'consumption';
+
+interface MonthAmounts {
+  readonly totals: MonthTotals;
+  readonly hasUsd: boolean;
+  readonly isEmpty: boolean;
+  /** Cada importe del mes con el movimiento al que pertenece. */
+  readonly items: readonly (readonly [Transaction, number])[];
+}
+
+/** Vista *flujo*: se deriva de `monthView`, así suma exactamente lo mismo que la lista. */
+function flowAmounts(
+  month: YearMonth,
+  transactions: readonly Transaction[],
+  cards: readonly Card[],
+  categories: readonly Category[],
+): MonthAmounts {
+  const view = monthView(month, transactions, cards, categories);
+  const items: (readonly [Transaction, number])[] = [];
+  for (const day of view.days) {
+    for (const row of day.rows) {
+      if (row.charges.length === 0) items.push([row.transaction, row.transaction.amountMinor]);
+      else for (const charge of row.thisMonth) items.push([row.transaction, charge.amountMinor]);
+    }
+  }
+  for (const charge of view.otherCharges) items.push([charge.transaction, charge.amountMinor]);
+  return { totals: view.totals, hasUsd: view.hasUsd, isEmpty: view.isEmpty, items };
+}
+
+/** Vista *consumo*: cada movimiento con fecha en el mes suma su total; es `monthTotals(transactionsOfMonth(...))`. */
+function consumptionAmounts(
+  month: YearMonth,
+  transactions: readonly Transaction[],
+  categories: readonly Category[],
+): MonthAmounts {
+  const ofMonth = transactionsOfMonth(transactions, month);
+  return {
+    totals: monthTotals(ofMonth, categories),
+    hasUsd: ofMonth.some((tx) => tx.currency === 'USD'),
+    isEmpty: ofMonth.length === 0,
+    items: ofMonth.map((tx) => [tx, tx.amountMinor] as const),
+  };
+}
+
+/**
+ * Resumen del mes. En *flujo* (por defecto), una fila sin cargos (cuenta o tarjeta inexistente) suma su total, una
+ * compra con tarjeta suma sus cargos del mes y los cargos de compras de otros meses también. En *consumo*, cada
+ * movimiento con fecha en el mes suma su total. Puede lanzar RangeError si los totales desbordan.
  */
 export function monthSummary(
   month: YearMonth,
   transactions: readonly Transaction[],
   cards: readonly Card[],
   categories: readonly Category[],
+  view: SummaryView = 'flow',
 ): MonthSummary {
-  const view = monthView(month, transactions, cards, categories);
+  const amounts =
+    view === 'flow'
+      ? flowAmounts(month, transactions, cards, categories)
+      : consumptionAmounts(month, transactions, categories);
   const kindById = new Map<string, CategoryKind>(categories.map((c) => [c.id, c.kind]));
   const acc: Record<Currency, Accumulator> = {
     ARS: { byCategory: new Map(), bySource: new Map(), sourceKeys: new Map() },
@@ -97,17 +150,11 @@ export function monthSummary(
     bucket.sourceKeys.set(key, key);
   }
 
-  for (const day of view.days) {
-    for (const row of day.rows) {
-      if (row.charges.length === 0) addExpense(row.transaction, row.transaction.amountMinor);
-      else for (const charge of row.thisMonth) addExpense(row.transaction, charge.amountMinor);
-    }
-  }
-  for (const charge of view.otherCharges) addExpense(charge.transaction, charge.amountMinor);
+  for (const [tx, amountMinor] of amounts.items) addExpense(tx, amountMinor);
 
   const summaryOf = (currency: Currency): CurrencySummary => {
-    const income = view.totals.income[currency];
-    const expense = view.totals.expense[currency];
+    const income = amounts.totals.income[currency];
+    const expense = amounts.totals.expense[currency];
     const savings = income - expense;
     const bucket = acc[currency];
     return {
@@ -130,9 +177,9 @@ export function monthSummary(
   const byCurrency = { ARS: summaryOf('ARS'), USD: summaryOf('USD') };
   return {
     byCurrency,
-    hasUsd: view.hasUsd,
-    isEmpty: view.isEmpty,
-    unclassified: view.totals.unclassified,
+    hasUsd: amounts.hasUsd,
+    isEmpty: amounts.isEmpty,
+    unclassified: amounts.totals.unclassified,
   };
 }
 

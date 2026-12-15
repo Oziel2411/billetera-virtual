@@ -93,4 +93,6 @@ export {
 } from './history';
 export type { HistoryFilter, HistorySearch, SearchMonth, SearchResult, SourceKey } from './history';
 export { monthSummary, percentOf, summaryCurrencies } from './summary';
-export type { CategoryShare, CurrencySummary, MonthSummary, SourceShare } from './summary';
+export type { CategoryShare, CurrencySummary, MonthSummary, SourceShare, SummaryView } from './summary';
+export { committedAfter, committedCurrencies, compareMonths } from './stats';
+export type { CategoryChange, Change, Committed, CommittedMonth, CurrencyComparison, MonthComparison } from './stats';

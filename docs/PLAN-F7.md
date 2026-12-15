@@ -14,11 +14,11 @@
 > - guardar preferencias de la pantalla.
 >
 > **Sin cambios de formato:** no hay entidades ni colecciones nuevas, y `DATA_VERSION` sigue en 5 (F5 se queda con la 6). El backup no cambia. No se tocan `src/app/vault-store.ts` ni `src/backup/`.
-> Estado al 14/12/2026: **decisiones pendientes de aprobación** (§0). Base: `main` en `32cd1f1`, con F0–F4c, F8a, R1, R2 y F9.
+> Estado al 14/12/2026: **las 8 decisiones, aprobadas por el usuario tal como están** (§0). **Implementado** el 14/12 en la rama `claude/dreamy-dubinsky-51bfe7`, sobre `main` en `32cd1f1` (F0–F4c, F8a, R1, R2 y F9). Los desvíos están en el §7.
 
 ---
 
-## 0. Decisiones (pendientes de aprobación)
+## 0. Decisiones (aprobadas el 14/12)
 
 Cada una trae una propuesta, alternativas y el porqué. Las que tocan lo que se ve están pensadas para el iPhone, a 375px de ancho.
 
@@ -249,3 +249,14 @@ No hay tests de componentes (Vitest corre en node): la lógica vive en estas fun
 3. **Largo de la pantalla:** con la comparación, cada categoría suma una línea. Si se hace largo, la comparación por categoría puede pasar a un botón "Ver comparación".
 4. **Rendimiento:** el Resumen pasa a calcular dos meses y la deuda futura. Son recorridos de todos los movimientos con hasta 72 cargos por compra; con miles de movimientos sigue siendo instantáneo, y cada cálculo va en su `useMemo`.
 5. **Coordinación:** `src/domain/index.ts` y el final de `styles.css` también los puede tocar F5. Solo agregados, sin conflictos de fondo.
+
+---
+
+## 7. Desvíos de la implementación (14/12)
+1. **Los tests de la vista *consumo* están en `stats.test.ts`**, no en `summary.test.ts`, porque usan el dataset fijo de `stats.fixture.ts`. Los tests de R1 en `summary.test.ts` no cambiaron y siguen pasando.
+2. **El selector Flujo | Consumo reusa la clase `.kind-toggle`** de Gasto | Ingreso, más una clase nueva (`.summary-view`) para el margen.
+3. **En el cuadro de deuda futura, un mes sin pesos muestra "—"** en la columna de pesos, para que los dólares queden siempre en la misma línea.
+4. **Lo que ya venía de R1 y F9 y no se cambió**, porque está fuera de los archivos de F7:
+   - a 375px, la etiqueta "Resumen" del menú queda cortada ("Resum…"): necesita 53,8px y la pestaña tiene 53,5px (`.module-nav .module-tab`, `font-size: 0.72rem`);
+   - en las filas del Resumen, un nombre largo de categoría como "Supermercado" se corta en medio de la palabra (`.summary-name` usa `overflow-wrap: anywhere`).
+

@@ -1,7 +1,30 @@
 import { useMemo, useState } from 'react';
 import type { VaultSnapshot } from '../app';
-import { formatMonthLabel, formatMoney, monthOf, monthSummary, shiftMonth, summaryCurrencies, todayIn } from '../domain';
-import type { Currency, CurrencySummary, MonthSummary, SourceKey, YearMonth } from '../domain';
+import {
+  committedAfter,
+  committedCurrencies,
+  compareMonths,
+  formatMonthLabel,
+  formatMoney,
+  monthOf,
+  monthSummary,
+  shiftMonth,
+  summaryCurrencies,
+  todayIn,
+} from '../domain';
+import type {
+  Change,
+  Committed,
+  CommittedMonth,
+  Currency,
+  CurrencyComparison,
+  CurrencySummary,
+  MonthComparison,
+  MonthSummary,
+  SourceKey,
+  SummaryView,
+  YearMonth,
+} from '../domain';
 import { CategoryIcon, Icon, IconBadge } from './icons';
 import { useLookups } from './MonthList';
 import type { Lookups } from './MonthList';
@@ -9,6 +32,9 @@ import type { Lookups } from './MonthList';
 interface SummaryScreenProps {
   readonly snapshot: VaultSnapshot;
 }
+
+/** Meses de deuda futura que se ven sin tocar "Ver los N meses". */
+const COMMITTED_VISIBLE = 12;
 
 function money(amountMinor: number, currency: Currency): string {
   return formatMoney({ amountMinor, currency });
@@ -19,6 +45,55 @@ function percentText(percent: number | null): string {
   if (percent === null || !Number.isFinite(percent)) return '—';
   if (percent > 0 && percent < 0.5) return '<1 %';
   return `${String(Math.round(percent))} %`;
+}
+
+/** "nov". Los nombres de `formatMonthLabel` empiezan con la abreviatura de tres letras. */
+function shortMonth(month: YearMonth): string {
+  return formatMonthLabel(month).slice(0, 3);
+}
+
+/** "Diciembre". */
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "ene 2027". */
+function shortMonthYear(month: YearMonth): string {
+  return `${shortMonth(month)} ${month.slice(0, 4)}`;
+}
+
+/** "+15 %", "−8 %", "nuevo" o "igual". Solo para mostrar. */
+function variationText(change: Change): string {
+  if (change.delta === 0) return 'igual';
+  if (change.percent === null || !Number.isFinite(change.percent)) return 'nuevo';
+  const sign = change.delta > 0 ? '+' : '−';
+  const abs = Math.abs(change.percent);
+  if (abs < 0.5) return `${sign}<1 %`;
+  return `${sign}${String(Math.round(abs))} %`;
+}
+
+/** "nov: $ 18.000,00 · +15 %". */
+function changeText(change: Change, previousLabel: string, currency: Currency): string {
+  return `${previousLabel}: ${money(change.previous, currency)} · ${variationText(change)}`;
+}
+
+/** "nov: 22 % · 3 puntos más", "nov: —". */
+function rateChangeText(previousRate: number | null, points: number | null, previousLabel: string): string {
+  if (previousRate === null || !Number.isFinite(previousRate)) return `${previousLabel}: —`;
+  const base = `${previousLabel}: ${percentText(previousRate)}`;
+  if (points === null || !Number.isFinite(points)) return base;
+  const rounded = Math.round(Math.abs(points));
+  if (rounded === 0) return `${base} · igual`;
+  const unit = rounded === 1 ? 'punto' : 'puntos';
+  return `${base} · ${String(rounded)} ${unit} ${points > 0 ? 'más' : 'menos'}`;
+}
+
+/** "3 cuotas y 1 compra". */
+function chargesText(month: CommittedMonth): string {
+  const parts: string[] = [];
+  if (month.installments > 0) parts.push(month.installments === 1 ? '1 cuota' : `${String(month.installments)} cuotas`);
+  if (month.singles > 0) parts.push(month.singles === 1 ? '1 compra' : `${String(month.singles)} compras`);
+  return parts.join(' y ');
 }
 
 /** Barra fina con SVG: el ancho va en un atributo, porque la CSP no permite estilos inline. */
@@ -39,45 +114,96 @@ function sourceName(key: SourceKey, lookups: Lookups): string {
   return lookups.cardById.get(key.slice('card:'.length))?.name ?? 'Tarjeta desconocida';
 }
 
+interface CategoryRow {
+  readonly categoryId: string;
+  readonly amountMinor: number;
+  readonly percent: number | null;
+  readonly change: Change | null;
+}
+
+/** Las filas de categorías: con comparación, también las que bajaron a 0 (al final). */
+function categoryRows(data: CurrencySummary, comparison: CurrencyComparison | null): CategoryRow[] {
+  if (comparison === null) return data.byCategory.map((item) => ({ ...item, change: null }));
+  const percentById = new Map(data.byCategory.map((item) => [item.categoryId, item.percent]));
+  return comparison.byCategory.map((item) => ({
+    categoryId: item.categoryId,
+    amountMinor: item.current,
+    percent: percentById.get(item.categoryId) ?? (data.expense === 0 ? null : 0),
+    change: item,
+  }));
+}
+
+interface StatProps {
+  readonly label: string;
+  readonly value: string;
+  readonly negative: boolean;
+  readonly change: string | null;
+}
+
+function Stat({ label, value, negative, change }: StatProps) {
+  return (
+    <div className="stat">
+      <span className="stat-label">{label}</span>
+      <span className={negative ? 'stat-value negative' : 'stat-value'}>{value}</span>
+      {change !== null && <span className="summary-change">{change}</span>}
+    </div>
+  );
+}
+
 interface CurrencyCardProps {
   readonly currency: Currency;
   readonly data: CurrencySummary;
+  /** `null` sin comparación (sin mes anterior, mes anterior vacío o no disponible). */
+  readonly comparison: CurrencyComparison | null;
+  readonly previous: CurrencySummary | null;
+  readonly previousLabel: string;
   readonly lookups: Lookups;
 }
 
-function CurrencyCard({ currency, data, lookups }: CurrencyCardProps) {
+function CurrencyCard({ currency, data, comparison, previous, previousLabel, lookups }: CurrencyCardProps) {
+  const rows = categoryRows(data, comparison);
+  const changeOf = (change: Change): string | null =>
+    comparison === null ? null : changeText(change, previousLabel, currency);
   return (
     <section className="summary-card" aria-label={currency === 'ARS' ? 'Pesos' : 'Dólares'}>
       <h2>{currency === 'ARS' ? 'Pesos' : 'Dólares'}</h2>
       <div className="summary-stats">
-        <div className="stat">
-          <span className="stat-label">Ingresos</span>
-          <span className="stat-value">{money(data.income, currency)}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Gastos</span>
-          <span className="stat-value">{money(data.expense, currency)}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Ahorro</span>
-          <span className={data.savings < 0 ? 'stat-value negative' : 'stat-value'}>
-            {money(data.savings, currency)}
-          </span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Tasa de ahorro</span>
-          <span className={data.savingsRate !== null && data.savingsRate < 0 ? 'stat-value negative' : 'stat-value'}>
-            {percentText(data.savingsRate)}
-          </span>
-        </div>
+        <Stat
+          label="Ingresos"
+          value={money(data.income, currency)}
+          negative={false}
+          change={comparison === null ? null : changeOf(comparison.income)}
+        />
+        <Stat
+          label="Gastos"
+          value={money(data.expense, currency)}
+          negative={false}
+          change={comparison === null ? null : changeOf(comparison.expense)}
+        />
+        <Stat
+          label="Ahorro"
+          value={money(data.savings, currency)}
+          negative={data.savings < 0}
+          change={comparison === null ? null : changeOf(comparison.savings)}
+        />
+        <Stat
+          label="Tasa de ahorro"
+          value={percentText(data.savingsRate)}
+          negative={data.savingsRate !== null && data.savingsRate < 0}
+          change={
+            comparison === null || previous === null
+              ? null
+              : rateChangeText(previous.savingsRate, comparison.savingsRatePoints, previousLabel)
+          }
+        />
       </div>
 
       <h3>Por categoría</h3>
-      {data.byCategory.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="hint">Sin gastos este mes.</p>
       ) : (
         <ul className="summary-list">
-          {data.byCategory.map((item) => {
+          {rows.map((item) => {
             const category = lookups.categoryById.get(item.categoryId);
             return (
               <li key={item.categoryId}>
@@ -89,6 +215,9 @@ function CurrencyCard({ currency, data, lookups }: CurrencyCardProps) {
                     <span className="summary-percent">{percentText(item.percent)}</span>
                   </div>
                   <Bar percent={item.percent} />
+                  {item.change !== null && (
+                    <span className="summary-change">{changeText(item.change, previousLabel, currency)}</span>
+                  )}
                 </div>
               </li>
             );
@@ -120,21 +249,120 @@ function CurrencyCard({ currency, data, lookups }: CurrencyCardProps) {
   );
 }
 
+interface CommittedBlockProps {
+  /** `null` si desbordó. */
+  readonly committed: Committed | null;
+  readonly from: YearMonth | null;
+}
+
+function CommittedBlock({ committed, from }: CommittedBlockProps) {
+  const [showAll, setShowAll] = useState(false);
+  if (from === null) return null;
+  const currencies = committed === null ? [] : committedCurrencies(committed);
+  const visible =
+    committed === null ? [] : showAll ? committed.months : committed.months.slice(0, COMMITTED_VISIBLE);
+  return (
+    <section className="summary-card committed" aria-labelledby="committed-title">
+      <h2 id="committed-title">Ya comprometido en tarjetas</h2>
+      <p className="hint">Desde {formatMonthLabel(from)} · cuotas y compras después del cierre</p>
+      {committed === null ? (
+        <p className="hint">No disponible.</p>
+      ) : committed.months.length === 0 ? (
+        <p className="hint">No hay cuotas ni compras para los meses que vienen.</p>
+      ) : (
+        <>
+          <ul className="committed-list">
+            {visible.map((month) => (
+              <li key={month.period}>
+                <div className="committed-month">
+                  <span className="committed-label">{shortMonthYear(month.period)}</span>
+                  <span className="committed-count">{chargesText(month)}</span>
+                </div>
+                <div className="committed-amounts">
+                  {currencies.map((currency) => (
+                    <span key={currency} className="summary-amount">
+                      {month.byCurrency[currency] === 0 ? '—' : money(month.byCurrency[currency], currency)}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))}
+            <li className="committed-total">
+              <div className="committed-month">
+                <span className="committed-label">Total</span>
+              </div>
+              <div className="committed-amounts">
+                {currencies.map((currency) => (
+                  <span key={currency} className="summary-amount">
+                    {money(committed.total[currency], currency)}
+                  </span>
+                ))}
+              </div>
+            </li>
+          </ul>
+          {!showAll && committed.months.length > COMMITTED_VISIBLE && (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                setShowAll(true);
+              }}
+            >
+              Ver los {String(committed.months.length)} meses
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+interface Comparison {
+  readonly previous: MonthSummary;
+  readonly result: MonthComparison;
+}
+
 export function SummaryScreen({ snapshot }: SummaryScreenProps) {
-  const [month, setMonth] = useState<YearMonth>(() => monthOf(todayIn(new Date())));
+  const currentMonth = monthOf(todayIn(new Date()));
+  const [month, setMonth] = useState<YearMonth>(currentMonth);
+  const [view, setView] = useState<SummaryView>('flow');
   const lookups = useLookups(snapshot);
+  const { transactions, cards, categories } = snapshot;
 
   const summary = useMemo((): MonthSummary | null => {
     try {
-      return monthSummary(month, snapshot.transactions, snapshot.cards, snapshot.categories);
+      return monthSummary(month, transactions, cards, categories, view);
     } catch {
       return null; // desborde: "Resumen no disponible"
     }
-  }, [month, snapshot.transactions, snapshot.cards, snapshot.categories]);
+  }, [month, view, transactions, cards, categories]);
 
   const prev = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
+
+  const comparison = useMemo((): Comparison | null => {
+    if (summary === null || prev === null) return null;
+    try {
+      const previous = monthSummary(prev, transactions, cards, categories, view);
+      const result = compareMonths(summary, previous, prev);
+      return result === null ? null : { previous, result };
+    } catch {
+      return null; // desborde: el resumen se ve igual, sin comparación
+    }
+  }, [summary, prev, view, transactions, cards, categories]);
+
+  const committedFrom = shiftMonth(currentMonth, 1);
+  const committed = useMemo((): Committed | null => {
+    try {
+      return committedAfter(cards, transactions, currentMonth);
+    } catch {
+      return null; // desborde: "No disponible"
+    }
+  }, [cards, transactions, currentMonth]);
+
   const label = formatMonthLabel(month);
+  const previousLabel = prev === null ? '' : shortMonth(prev);
+  const showComparison = comparison !== null && !comparison.result.previousEmpty;
 
   return (
     <main className="summary-screen">
@@ -164,15 +392,63 @@ export function SummaryScreen({ snapshot }: SummaryScreenProps) {
           <Icon name="chevron-right" />
         </button>
       </div>
+      {month !== currentMonth && (
+        <div className="summary-today">
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              setMonth(currentMonth);
+            }}
+          >
+            Ir a {formatMonthLabel(currentMonth)}
+          </button>
+        </div>
+      )}
+
+      <div className="kind-toggle summary-view" role="group" aria-label="Vista">
+        <button
+          type="button"
+          aria-pressed={view === 'flow'}
+          onClick={() => {
+            setView('flow');
+          }}
+        >
+          Flujo
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'consumption'}
+          onClick={() => {
+            setView('consumption');
+          }}
+        >
+          Consumo
+        </button>
+      </div>
 
       {summary === null ? (
         <p className="hint">Resumen no disponible para {label}.</p>
       ) : summary.isEmpty ? (
-        <p className="hint">No hay movimientos en {label}.</p>
+        <p className="hint">
+          {view === 'flow' ? `No hay movimientos en ${label}.` : `No hay compras con fecha en ${label}.`}
+        </p>
       ) : (
         <>
+          {month === currentMonth && <p className="hint summary-note">{capitalized(label.split(' ')[0] ?? label)} va hasta hoy.</p>}
+          {comparison !== null && comparison.result.previousEmpty && prev !== null && (
+            <p className="hint summary-note">Sin movimientos en {formatMonthLabel(prev)} para comparar.</p>
+          )}
           {summaryCurrencies(summary).map((currency) => (
-            <CurrencyCard key={currency} currency={currency} data={summary.byCurrency[currency]} lookups={lookups} />
+            <CurrencyCard
+              key={currency}
+              currency={currency}
+              data={summary.byCurrency[currency]}
+              comparison={showComparison ? comparison.result.byCurrency[currency] : null}
+              previous={showComparison ? comparison.previous.byCurrency[currency] : null}
+              previousLabel={previousLabel}
+              lookups={lookups}
+            />
           ))}
           {summary.unclassified > 0 && (
             <p className="hint">
@@ -181,9 +457,16 @@ export function SummaryScreen({ snapshot }: SummaryScreenProps) {
                 : `${String(summary.unclassified)} movimientos sin categoría válida (no sumados).`}
             </p>
           )}
-          <p className="hint">Los gastos con tarjeta suman en el mes de su resumen.</p>
         </>
       )}
+
+      <CommittedBlock committed={committed} from={committedFrom} />
+
+      <p className="hint">
+        {view === 'flow'
+          ? 'Los gastos con tarjeta suman en el mes de su resumen.'
+          : 'Las compras con tarjeta suman completas en el mes de la compra, aunque sean en cuotas.'}
+      </p>
     </main>
   );
 }
