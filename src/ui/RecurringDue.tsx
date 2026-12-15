@@ -143,6 +143,7 @@ export function RecurringDue({ snapshot, store }: RecurringDueProps) {
                       type="text"
                       inputMode="decimal"
                       autoComplete="off"
+                      aria-label="Monto"
                       value={amountText}
                       onChange={(event) => { setAmountText(event.target.value); }}
                     />
@@ -151,6 +152,7 @@ export function RecurringDue({ snapshot, store }: RecurringDueProps) {
                     Fecha
                     <input
                       type="date"
+                      aria-label="Fecha"
                       value={dateText}
                       onChange={(event) => { setDateText(event.target.value); }}
                     />

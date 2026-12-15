@@ -3,11 +3,14 @@
 > Producto: `docs/PLAN.md` §2 (`RecurringRule`, el día 31 y la generación idempotente con la clave `ruleId + período`) y §4 (F5: reglas y generación al abrir, con tests de los días 29 a 31 y de doble apertura). Base técnica: `docs/PLAN-F9.md` (`dataVersion` 5, `importRows` y conciliación) y `docs/PLAN-F8.md` (colecciones del backup por versión).
 > Alcance: reglas de gastos e ingresos que se repiten, propuestas cuando vence cada período, confirmación con un toque, y `dataVersion` 6 con la colección `recurringRules`.
 > **Fuera de alcance:** compras en cuotas (ya las cubre F4b), estadísticas (F7: este plan no toca `src/domain/summary.ts` ni `src/ui/SummaryScreen.tsx`) y avisos fuera de la app (una PWA en el iPhone no puede avisar sola sin un servidor).
-> Estado al 14/12/2026: **plan para aprobar.** Base: `main` en `32cd1f1` (F0–F4c, F8a, R1, R2 y F9).
+> Estado al 15/12/2026:
+> - **Base:** `main` en `32cd1f1` (F0–F4c, F8a, R1, R2 y F9).
+> - **Decisiones:** las 8, aprobadas por el usuario el 14/12, tal como están.
+> - **Implementado** en la rama `claude/f5-recurrentes-15fd6b`. Los desvíos están en el §7.
 
 ---
 
-## 0. Decisiones (para aprobar)
+## 0. Decisiones (aprobadas el 14/12)
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
@@ -124,3 +127,15 @@ export interface RecurringRule {
 1. **Dos pestañas a la vez** pueden confirmar el mismo período, porque cada una tiene su memoria. En el iPhone instalado hay una sola instancia, como en la siembra (`HANDOFF.md` §6, riesgo de F2).
 2. **Sin aviso fuera de la app:** una propuesta solo se ve al abrirla.
 3. **Duplicados con F9:** la decisión 8 los avisa, pero no los impide.
+
+---
+
+## 7. Desvíos de la implementación (15/12)
+1. **"Para confirmar" muestra un período por regla:** el más viejo, con "Hay N períodos atrasados más" y "Saltear los atrasados". El contador del título cuenta reglas. Como se resuelven en orden, mostrar todos a la vez solo agregaba botones que no se podían usar.
+2. **El nombre de la regla es su nota** (`template.note`), con el campo "Nombre (opcional)". Sin nombre, se muestra la categoría. La nota pasa al movimiento confirmado.
+3. **La categoría se elige con un `<select>`**, como en Importar (`PLAN-F9.md` §10, desvío 2), para que el formulario no sea interminable a 375px.
+4. **La etiqueta del Historial es texto** ("Efectivo · Recurrente"), en la línea del medio de pago, sin un ícono nuevo.
+5. **Editar con un "Desde" anterior no mueve el cursor hacia atrás:** lo ya resuelto no vuelve a proponerse. Uno posterior sí lo adelanta.
+6. **`similarTransactions` no cuenta los movimientos de la misma regla**, y `matchCandidates` usa `daysBetween` (nuevo en `dates.ts`, junto con `yearlyDate`).
+7. **Los `assertCanDelete*` reciben las reglas como un parámetro opcional** (`[]` por defecto), para no tocar los tests anteriores. El store siempre las pasa.
+8. **Tests:** 554 en 33 archivos (42 nuevos): `src/domain/recurring.test.ts`, `src/app/recurring-store.test.ts` y los casos nuevos de `backup.test.ts` (v5 en los formatos 1 y 2, v5 con reglas, v6 sin la colección, v6 con una regla, v7 y la ida y vuelta completa con una regla confirmada).

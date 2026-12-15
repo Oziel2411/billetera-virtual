@@ -284,6 +284,7 @@ function RuleForm({ snapshot, store, rule, onDone, onCancel }: RuleFormProps) {
           inputMode="decimal"
           autoComplete="off"
           placeholder="Monto"
+          aria-label="Monto"
           value={amountText}
           onChange={(event) => { setAmountText(event.target.value); }}
         />
@@ -294,6 +295,7 @@ function RuleForm({ snapshot, store, rule, onDone, onCancel }: RuleFormProps) {
           type="text"
           autoComplete="off"
           placeholder="Por ejemplo, Alquiler"
+          aria-label="Nombre"
           value={note}
           onChange={(event) => { setNote(event.target.value); }}
         />
@@ -351,6 +353,7 @@ function RuleForm({ snapshot, store, rule, onDone, onCancel }: RuleFormProps) {
             type="text"
             inputMode="numeric"
             autoComplete="off"
+            aria-label="Día"
             value={dayText}
             onChange={(event) => { setDayText(event.target.value); }}
           />
@@ -371,7 +374,7 @@ function RuleForm({ snapshot, store, rule, onDone, onCancel }: RuleFormProps) {
       <p className="hint">Del 29 al 31, en los meses más cortos se usa el último día.</p>
       <label className="field">
         Desde
-        <input type="date" value={startText} onChange={(event) => { setStartText(event.target.value); }} />
+        <input type="date" aria-label="Desde" value={startText} onChange={(event) => { setStartText(event.target.value); }} />
       </label>
       <p className="hint">Puede ser hasta 12 meses atrás: los períodos vencidos aparecen para confirmar.</p>
       {rule !== undefined && <p className="hint">Los cambios valen para lo que viene: lo ya cargado no se toca.</p>}
