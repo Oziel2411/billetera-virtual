@@ -169,18 +169,24 @@ strong {
   font-weight: 600;
 }
 
+/* minmax(0, 1fr): el ancho propio de un campo no ensancha el formulario. Safari en el iPhone dibuja
+   los inputs más anchos que Chrome, y la pantalla quedaba corrida hacia la derecha. */
 form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.35rem;
 }
 
 /* El estilo cuelga de la clase y no de type='password': el ojo cambia el tipo a text. */
 .passphrase-input {
+  /* width: 0: el ancho lo da flex, no el ancho propio del input (en Safari, más grande). */
+  width: 0;
   flex: 1;
   min-width: 0;
   font: inherit;
