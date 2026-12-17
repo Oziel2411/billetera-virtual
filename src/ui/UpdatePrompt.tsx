@@ -1,10 +1,21 @@
 import { useRegisterSW } from 'virtual:pwa-register/react';
+import { checkForUpdatesOnReturn } from './update-check';
 
 export function UpdatePrompt() {
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
-  } = useRegisterSW();
+  } = useRegisterSW({
+    // Se registra una sola vez por carga de la app; escucha mientras la app esté abierta.
+    onRegisteredSW: (_url, registration) => {
+      if (registration === undefined) return;
+      checkForUpdatesOnReturn(registration, {
+        document,
+        isOnline: () => navigator.onLine,
+        now: () => Date.now(),
+      });
+    },
+  });
 
   if (!needRefresh) {
     return null;
