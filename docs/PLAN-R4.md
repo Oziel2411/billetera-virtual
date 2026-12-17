@@ -26,7 +26,7 @@
 > Estado al 17/12/2026:
 > - **Base:** `main` en `043de5d` (F0 a F9, R1 y R2), con `DATA_VERSION` 7.
 > - **Decisiones:** propuestas, **para aprobar** (§1).
-> - **Verificaciones:** V1 a V10, para que las contestes mirando tu resumen (§0). Ninguna te pide copiar datos.
+> - **Verificaciones:** V1 a V11, para que las contestes mirando tu resumen (§0). Ninguna te pide copiar datos.
 
 ---
 
@@ -80,6 +80,7 @@ El formato se describe de memoria, a partir de un resumen real que **no está en
 | V8 | En la cabecera, ¿qué dicen **exactamente** las etiquetas de las cuatro fechas (por ejemplo, "CIERRE ACTUAL") y cómo está escrita cada fecha (`27-11-26`, `27 Nov 26`…)? Solo las etiquetas y la forma, no las fechas | Cómo se leen (§3) |
 | V9 | ¿El PDF **pide una contraseña** al abrirlo? | Si la pide, hace falta un paso para escribirla (riesgo 6) |
 | V10 | ¿Cómo llega el PDF al iPhone? ¿Desde la app de Galicia, desde un mail o desde la web en la PC? | El primer paso de la checklist (§9) |
+| V11 | Con una calculadora: saldo anterior + pagos + transferencia de deuda + total de consumos + intereses, IVA y percepción, ¿da el TOTAL A PAGAR? En pesos y, aparte, en dólares. Contestá solo sí o no | La segunda suma de la decisión 3. Si no da, **todos** los PDFs se rechazarían: hay que saber qué falta en la cuenta antes de implementarla |
 
 ---
 
@@ -87,15 +88,15 @@ El formato se describe de memoria, a partir de un resumen real que **no está en
 
 | # | Tema | Propuesta | Alternativas | Por qué |
 |---|---|---|---|---|
-| 1 | Cómo se lee el PDF | **pdf.js (`pdfjs-dist` 6.5.438, versión fija), en su versión *legacy*.** Se carga con un `import()` recién cuando abrís un PDF.<br>El worker es un archivo de la propia app. No usa `eval`, no carga fuentes y no hace pedidos de red (§2).<br>**La CSP no cambia.** | (b) La versión moderna de pdf.js: unos 110 KB menos. (c) Leer el PDF a mano, sin pdf.js | La versión moderna usa funciones de JavaScript muy nuevas sin polyfill, como `Map.prototype.getOrInsertComputed` y `Math.sumPrecise`. No verifiqué desde qué versión de Safari existen, y un iPhone sin actualizar fallaría al abrir el PDF. La *legacy* trae los polyfills (core-js). Con V7 se puede pasar a (b) más adelante. (c) obliga a descomprimir y decodificar fuentes: es reescribir pdf.js |
+| 1 | Cómo se lee el PDF | **pdf.js (`pdfjs-dist` 6.5.438, versión fija), en su versión *legacy*.** Se carga con un `import()` recién cuando abrís un PDF.<br>El worker es un archivo de la propia app. No usa `eval`, no carga fuentes y no hace pedidos de red (§2).<br>**La CSP no cambia.** | (b) La versión moderna de pdf.js: unos 110 KB menos. (c) Leer el PDF a mano, sin pdf.js | La versión moderna usa funciones de JavaScript muy nuevas sin polyfill, como `Map.prototype.getOrInsertComputed` y `Math.sumPrecise`. No verifiqué desde qué versión de Safari existen, y un iPhone sin actualizar fallaría al abrir el PDF. La *legacy* trae los polyfills de core-js: se confirmó que su worker define `getOrInsertComputed` y `sumPrecise`. Con V7 se puede pasar a (b) más adelante. (c) obliga a descomprimir y decodificar fuentes: es reescribir pdf.js |
 | 2 | Funciona sin conexión | **pdf.js entra al precache del service worker.** Hay que sumar `mjs` a `globPatterns`: el worker sale como `.mjs`, y **hoy quedaría afuera**. Sin ese cambio, importar sin conexión falla. El precache pasa de **603 KiB a 2.387 KiB** (§2) | (b) No precachearlo: se guarda la primera vez que se usa (*runtime cache*). (c) Precachear solo el código y no el worker | La app es *offline first*, y el PDF lo vas a abrir cuando quieras, con o sin señal. Los archivos llevan un hash en el nombre: los ~545 KB comprimidos se bajan una vez, y de nuevo solo cuando cambie la versión de pdf.js. Con (b), el primer PDF sin conexión falla. (c) no sirve: sin el worker no se lee nada |
 | 3 | Qué resúmenes acepta | **Solo el de la Visa de Galicia,** reconocido por sus títulos y por el encabezado de la tabla. **Falla cerrada con dos sumas:**<br>- los consumos de cada tarjeta suman su "Total Consumos";<br>- todo lo leído, desde el CONSOLIDADO, suma el TOTAL A PAGAR, en pesos y en dólares por separado.<br>Si una suma no da, se rechaza el PDF entero | (b) Leer lo que se pueda y avisar. (c) Un lector genérico de PDFs de bancos | Un PDF no tiene columnas de verdad (§0): un cambio de diseño puede correr un monto de columna sin que nada falle. Las dos sumas lo detectan: si se perdió, se duplicó o se cambió de moneda una línea, la cuenta no cierra. Con (b) podrías cargar un resumen al que le falta una compra sin enterarte. (c) es lo que descartó la decisión 7 de F9 |
 | 4 | A qué tarjeta va | **Elegís una tarjeta de la app por PDF.** Por defecto, la única activa. Si hay varias, la que elegiste la última vez. Las adicionales (V4) van a la misma tarjeta, y la pantalla muestra los últimos 4 números de cada bloque | (b) Una tarjeta de la app por cada adicional | En la app, el resumen es uno, lo paga el titular y tiene un solo vencimiento. Partirlo por adicional no cambia lo que debés. Si algún día querés separar quién gastó, es otra fase |
 | 5 | Consumos | Cada consumo pendiente se resuelve como en F9:<br>- una **categoría** (`<select>`, desvío 2 de F9);<br>- **"Ya lo cargué"**;<br>- **"Ignorar"**.<br>Se crea una compra con la tarjeta, en la moneda de la columna (PESOS → ARS, DÓLARES → USD). La **nota es la referencia**.<br>**Categoría sugerida:** si ya hay un movimiento con esa misma nota, se preselecciona su categoría, y la ves antes de guardar | (b) Sin categoría sugerida | A diferencia del CSV de Mercado Pago, el PDF trae el comercio. Lo de todos los meses (el súper, Netflix) sale con un toque. La sugerencia nunca guarda sola: Guardar cuenta solo las filas que tienen una decisión, y la preselección está a la vista |
-| 6 | Cuotas (`NN/MM`) | Las cuotas de una misma compra comparten una **clave de compra**: tarjeta (últimos 4), FECHA, COMPROBANTE y MM (V1 y V2).<br>- **`01/MM` pendiente:** se crea la compra **completa**, con la fecha real, MM cuotas y un total de cuota × MM. Es la carga de F4b.<br>- **Cuota de una compra que ya importaste** (`02/06` cuando la `01/06` ya se importó o se vinculó): **se marca sola** como esa compra, sin crear nada. Antes se comprueba que la compra siga existiendo y que tenga una cuota en este resumen, con el monto dentro de la tolerancia (decisión 7). Si no, queda pendiente con la pista.<br>- **`NN/MM` con NN > 1, de una compra que la app no tiene** (por ejemplo, de antes de empezar a usarla): se crea **"lo que falta"**: una compra de MM − NN + 1 cuotas, con fecha del cierre de este resumen, total de cuota × (MM − NN + 1) y la nota "Cuotas 3 a 6 de 6 · {referencia}" | Para NN > 1: (b) la compra completa con la fecha original. (c) Ignorarla | Con (b) aparecen las cuotas 1 y 2 en resúmenes que ya pasaron. Si esos resúmenes tienen pagos cargados en la app (F4c), muestran una deuda que no existe, y los meses anteriores del Resumen y de las estadísticas cambian.<br>Con "lo que falta", lo comprometido a futuro y el resumen de este mes quedan bien, y los meses cerrados no se tocan. El costo es que la fecha y el "cuota 1 de 4" del Historial no son los del banco, y por eso la nota lo explica. (c) deja afuera deuda real.<br>Marcarse sola es seguro porque es la **misma** compra (misma fecha, comprobante y plan), no una coincidencia de monto como en la decisión 5 de F9 |
+| 6 | Cuotas (`NN/MM`) | Las cuotas de una misma compra comparten una **clave de compra**: tarjeta (últimos 4), FECHA, COMPROBANTE y MM (V1 y V2).<br>- **`01/MM` pendiente:** se crea la compra **completa**, con la fecha real, MM cuotas y un total de cuota × MM. Es la carga de F4b.<br>- **Cuota de una compra que ya importaste** (`02/06` cuando la `01/06` ya se importó o se vinculó): **se marca sola** como esa compra, sin crear nada. Antes se comprueba que la compra siga existiendo y que tenga una cuota en este resumen, con el monto dentro de la tolerancia (decisión 7). Si no, queda pendiente con la pista.<br>- **`NN/MM` con NN > 1, de una compra que la app no tiene** (por ejemplo, de antes de empezar a usarla): se crea **"lo que falta"**: una compra de MM − NN + 1 cuotas, con una fecha que `statementFor` ponga en este resumen (el cierre, mientras `inStatement` sea `<=`, V6), total de cuota × (MM − NN + 1) y la nota "Cuotas 3 a 6 de 6 · {referencia}".<br>- **Una compra se crea una sola vez:** si la clave de compra ya tiene una marca con un movimiento que existe, la línea **nunca** se puede crear. Solo se marca como esa compra o se ignora, con la pista "Ya está cargada como {nota}". Lo controla también `importCardStatement`. Si no, abrir el PDF del mes anterior después del de este mes crearía la compra dos veces | Para NN > 1: (b) la compra completa con la fecha original. (c) Ignorarla | Con (b) aparecen las cuotas 1 y 2 en resúmenes que ya pasaron. Si esos resúmenes tienen pagos cargados en la app (F4c), muestran una deuda que no existe, y los meses anteriores del Resumen y de las estadísticas cambian.<br>Con "lo que falta", lo comprometido a futuro y el resumen de este mes quedan bien, y los meses cerrados no se tocan. El costo es que la fecha y el "cuota 1 de 4" del Historial no son los del banco, y por eso la nota lo explica. (c) deja afuera deuda real.<br>Marcarse sola es seguro porque es la **misma** compra (misma fecha, comprobante y plan), no una coincidencia de monto como en la decisión 5 de F9 |
 | 7 | Lo que ya cargaste a mano | La app **sugiere** y **vos confirmás** "Ya lo cargué", como en F9. Es candidata una compra que cumple todo esto:<br>- es **de esa tarjeta** y está en la moneda de la línea;<br>- su fecha está a ±1 día de la FECHA;<br>- no está vinculada a otra línea, salvo a cuotas de la misma compra.<br>En una línea en un pago, la compra es en 1 pago y tiene el mismo monto.<br>En una cuota `NN/MM`, la compra es en MM cuotas y su total difiere de cuota × MM en menos de MM centavos | Comparar la cuota exacta | La app reparte el total y le pone el resto a la primera cuota (F4b, `installmentAmounts`), y el banco puede redondear distinto. La tolerancia cubre ese redondeo, y nada más que eso |
 | 8 | Créditos (devoluciones y bonificaciones, V3) | Quedan **pendientes**. Si hay una compra de esa tarjeta con el mismo monto y la misma moneda, de este resumen o del anterior, se ofrece **"Anular la compra"**, que la borra (como la decisión 3 de F9). Si no, **"Ignorar"** | (b) Cargarlos como ingreso con la tarjeta | **(b) rompe la deuda:** `chargesOf` suma como cargo todo movimiento con tarjeta, sin mirar si la categoría es de ingreso. Un ingreso con tarjeta **aumentaría** lo que debés. Una devolución parcial se ignora, y queda anotada como riesgo 4 |
-| 9 | Intereses, IVA, percepción y otros cargos | **Cada uno es un gasto en pesos con la tarjeta**, con fecha del cierre (cae en este resumen) y la descripción del banco como nota. Van agrupados al final, con una categoría que podés cambiar. Por defecto, **"Cargos de tarjeta"**. Si no existe, un botón la crea (🏦, gasto). Cada uno se puede **ignorar**.<br>Un cargo que el parser no conoce (por ejemplo, un sellado) también entra, con su texto | (b) Dejarlos afuera. (c) Un solo gasto con todo sumado. (d) Sumar "Cargos de tarjeta" a las categorías por defecto | Es plata que pagás. Sin ellos, el total de la tarjeta en la app no coincide con el TOTAL A PAGAR. Uno por línea deja ver cuánto es interés y cuánto impuesto.<br>La percepción RG 5617 es un pago a cuenta de impuestos: si la recuperás, podés ignorarla. (d) solo llega a las bóvedas nuevas: las categorías por defecto no se vuelven a sembrar |
+| 9 | Intereses, IVA, percepción y otros cargos | **Cada uno es un gasto en pesos con la tarjeta**, con una fecha que caiga en este resumen (el cierre, con la regla actual de `inStatement`, V6) y la descripción del banco como nota. Van agrupados al final, con una categoría que podés cambiar. Por defecto, **"Cargos de tarjeta"**. Si no existe, un botón la crea (🏦, gasto). Cada uno se puede **ignorar**.<br>Un cargo que el parser no conoce (por ejemplo, un sellado) también entra, con su texto | (b) Dejarlos afuera. (c) Un solo gasto con todo sumado. (d) Sumar "Cargos de tarjeta" a las categorías por defecto | Es plata que pagás. Sin ellos, el total de la tarjeta en la app no coincide con el TOTAL A PAGAR. Uno por línea deja ver cuánto es interés y cuánto impuesto.<br>La percepción RG 5617 es un pago a cuenta de impuestos: si la recuperás, podés ignorarla. (d) solo llega a las bóvedas nuevas: las categorías por defecto no se vuelven a sembrar |
 | 10 | Pagos y transferencia de deuda | **No se importan.** La app los maneja como pagos de resumen (F4c). Se muestran como información:<br>- "El banco registró pagos por $ X. En la app, el resumen de {mes} tiene pagos por $ Y";<br>- si hay transferencia de deuda: "Pasó US$ X a pesos a $ 1.570,00. Si la pagaste en pesos, cargala en Tarjetas como pago en pesos con esa cotización" | (b) Crear el pago de resumen solo | El pago pertenece al resumen **anterior**, y puede estar cargado o no, y con otro monto. Crearlo solo puede duplicarlo. La comparación te avisa si te falta uno |
 | 11 | Fechas de cierre y vencimiento | **Se usan**, con un interruptor encendido: "Actualizar las fechas de la tarjeta con las del resumen". Se guardan como **correcciones** (`setStatementDates`) del resumen actual y del próximo, **en el mismo lote** que los consumos.<br>Si un resumen tiene pagos (`statement-paid`) o la fecha no cumple las reglas de F4, no se toca, y se avisa. Cómo se elige el período: §4 | (b) No usarlas. (c) Cambiar el día aproximado de la tarjeta (`closingDay`) | El cierre real se corre según feriados y fines de semana, y es lo que decide en qué resumen cae cada compra. Con las fechas del banco, la cuenta de la app coincide con el PDF. Hacerlo en el mismo lote evita un estado intermedio en el que las compras recién creadas caigan en otro resumen. (c) afectaría todos los meses |
 | 12 | Cómo se recuerda y se guarda | **Se reusa `importRows`**, con un proveedor nuevo, `galicia-visa`, y claves con el prefijo `galicia-visa\|` (§5). **Un método nuevo, `importCardStatement`**, al lado de `importBatch` y con sus mismas reglas (todo o nada, cifrar fuera de la transacción). **Sube `DATA_VERSION` a 8** | (b) Generalizar `importBatch`. (c) Una colección nueva | `importBatch` asume una cuenta en ARS, filas de Mercado Pago y que cada movimiento se vincula a una sola fila. Con cuotas, varias líneas apuntan a la misma compra. Un método aparte deja intacto lo de F9 y sus tests.<br>**La versión sube** porque una app v7 valida `provider` contra una lista cerrada (`readOneOf`, en `parseImportRow`). Una marca `galicia-visa` le parecería un dato corrupto, en lugar de pedirte que actualices. (c) suma una colección sin ganar nada |
@@ -139,7 +140,7 @@ export async function extractPdfText(bytes: Uint8Array): Promise<PdfTextItem[]>
   - **sin** `cMapUrl`, `standardFontDataUrl` ni `wasmUrl`.
 
   Sin esas URLs, pdf.js no pide nada: para extraer texto no le hacen falta. Lo único que puede pasar es una advertencia en la consola si el PDF usa una fuente estándar sin incrustar. La prueba la mostró, y el texto salió igual.
-- **Teardown:** `loadingTask.destroy()` en un `finally`, que termina el worker. En 6.5 el documento no tiene `destroy()`: lo tiene la tarea de carga, y la prueba lo confirmó. Si la pantalla se desmonta mientras lee (por el auto-bloqueo), también se llama a `destroy()`. Los textos quedan solo en memoria, y nada se escribe en disco ni en `console`.
+- **Teardown:** `loadingTask.destroy()` en un `finally`, que termina el worker. En 6.5 el documento no tiene `destroy()` (la prueba falló al llamarlo). Según los tipos (`types/src/display/api.d.ts`), lo tiene la tarea de carga: "Abort all network requests and destroy the worker". Si la pantalla se desmonta mientras lee (por el auto-bloqueo), también se llama a `destroy()`. Los textos quedan solo en memoria, y nada se escribe en disco ni en `console`.
 - **Límites:** hasta 10 MiB (`file.size`, antes de leer), hasta 20 páginas y hasta 20.000 textos. Si se pasa, `ImportFormatError('too-large')`.
 - **Errores de pdf.js:**
   - `PasswordException` da `pdf-password` (V9);
@@ -169,7 +170,7 @@ export async function extractPdfText(bytes: Uint8Array): Promise<PdfTextItem[]>
 2. **Filas:** por página, de arriba hacia abajo (`y` decreciente). Dos textos van en la misma fila si sus `y` difieren en menos de la mitad del alto del texto (unos 2 pt con letra de 9 pt). Dentro de la fila se ordenan por `x`.
 3. **Columnas:** en cada página, la fila que tiene FECHA, REFERENCIA, CUOTA, COMPROBANTE, PESOS y DÓLARES (sin importar mayúsculas ni tildes) da la `x` de cada columna.
    - La fecha, la marca, la cuota y el comprobante se ubican por el **borde izquierdo** del texto.
-   - Los montos están alineados a la derecha, así que se ubican por el **borde derecho** (`x + width`): va a PESOS o a DÓLARES, según cuál de los dos títulos tenga el borde derecho más cerca.
+   - Los montos están alineados a la derecha, así que se ubican por el **borde derecho** (`x + width`). **Un texto con forma de monto es un monto solo si su borde derecho está a menos de 6 pt del borde derecho de PESOS o de DÓLARES.** Si no, es parte de la descripción. Así no se confunden con montos el `USD 20,00` de la referencia (si pdf.js lo deja suelto) ni la base de `DB.RG 5617 30% (base)`.
 4. **Si una página cambia de formato:** cada página que tenga consumos tiene que tener su propio encabezado de tabla. Si no lo tiene, o le falta una columna, se rechaza con `layout-changed` y el número de página. Además, las sumas de la decisión 3 detectan una columna corrida aunque el encabezado esté.
 
 ### 3.2 Una línea de consumo
@@ -186,7 +187,7 @@ Una fila es un consumo si arranca con una fecha `^\d{2}-\d{2}-\d{2}$` en la colu
 - **CONSOLIDADO:** cada fila con monto se clasifica por su texto:
   - "SALDO ANTERIOR";
   - "SU PAGO" (pago);
-  - "TRANSFERENCIA DEUDA", con la cotización que sigue a `TC`.
+  - "TRANSFERENCIA DEUDA", con la cotización que sigue a `TC`. La cotización tiene su propia forma (`^\d+,\d{3}$`, como `1570,000`: tres decimales y sin punto de miles) y se guarda en milésimos, solo para mostrarla.
 
   **Una fila con monto que no se reconoce, se rechaza** (`unknown-line`, con página y número de fila).
 - **"TARJETA NNNN Total Consumos de …":** cierra el bloque de esa tarjeta. Los consumos desde el bloque anterior tienen que sumar ese total, en cada moneda. Si no: `totals-mismatch`.
@@ -196,9 +197,10 @@ Una fila es un consumo si arranca con una fecha `^\d{2}-\d{2}-\d{2}$` en la colu
 - **Cabecera:** las cuatro fechas se buscan por sus etiquetas (V8). Si falta alguna, se rechaza (`missing-dates`). El resto de la cabecera, con tus datos, no se lee.
 
 ### 3.4 Clave de cada línea
-- **Consumo:** `galicia-visa|{últimos 4}|{fecha}|{comprobante}|{NN/MM o -}|{moneda}|{monto}|{n}`. `n` cuenta las líneas iguales dentro del PDF (1, 2…): dos cafés iguales el mismo día son dos consumos.
-- **Cargo:** `galicia-visa|cargo|{cierre}|{texto normalizado}|{moneda}|{monto}`.
-- **Clave de compra** (decisión 6): `galicia-visa|{últimos 4}|{fecha}|{comprobante}|{MM}`. Es un prefijo de la clave de cada cuota.
+- **Consumo:** `galicia-visa|{últimos 4}|{fecha}|{comprobante}|{MM o 1}|{NN o 1}|{moneda}|{monto}|{n}`. `n` cuenta las líneas iguales dentro del PDF (1, 2…): dos cafés iguales el mismo día son dos consumos.
+- **Cargo:** `galicia-visa|cargo|{cierre}|{texto normalizado}|{moneda}|{monto}|{n}`, con el mismo contador.
+- **Clave de compra** (decisión 6): `galicia-visa|{últimos 4}|{fecha}|{comprobante}|{MM}`. Es un **prefijo** de la clave de cada cuota: por eso MM va antes que NN.
+- Si el banco te cambia la tarjeta (otros últimos 4) a mitad de un plan, la clave de compra cambia, y esas cuotas aparecen pendientes con "¿Es esta?" (decisión 7) en lugar de marcarse solas (riesgo 10).
 
 ### 3.5 Errores
 Llevan la **página y el número de fila, nunca el texto** ("La fila 14 de la página 2 no tiene el formato esperado"). `ImportFormatError` suma los códigos:
@@ -229,6 +231,7 @@ Con el interruptor de la decisión 11 encendido, la conciliación usa **la tarje
 ### Clasificación de cada consumo, en este orden
 1. **Ya procesado** (su clave está en `importRows`): no se muestra. Se cuenta, y "Ver procesadas" funciona igual que en F9.
 2. **Cuota de una compra ya importada o vinculada** (decisión 6): hay una marca `galicia-visa` con la misma clave de compra, y su movimiento existe, es de esta tarjeta y tiene un cargo en P con el monto dentro de la tolerancia. Va al grupo "Cuotas de compras que ya tenés: N, se marcan solas".
+   - Si el movimiento existe pero **no** cumple lo demás (por ejemplo, abriste el PDF del mes anterior, o el período quedó corrido), la línea queda pendiente **sin la opción de crear**: solo "Es esta compra" o "Ignorar", con la pista.
 3. **Crédito:** pendiente, con "Anular la compra" si hay candidata (decisión 8).
 4. **Pendiente**, con:
    - los candidatos de "Ya lo cargué" (decisión 7, `matchCardCandidates`);
@@ -285,7 +288,8 @@ Los cargos van aparte, todos pendientes, con la categoría de la decisión 9.
      - la clave no está usada;
      - la tarjeta existe y no está archivada;
      - la categoría es de gasto;
-     - en un `match`, el movimiento es de la tarjeta y no está vinculado a otra compra.
+     - en un `match`, el movimiento es de la tarjeta y no está vinculado a otra compra;
+     - en un `create`, la clave de compra no tiene una marca con un movimiento que exista, ni en disco ni en el lote (decisión 6). Si la tiene: `already-imported`.
 
      Las compras se arman con `domain.createTransaction`, con las mismas reglas que la carga rápida. Un `cancel-purchase` exige el mismo monto, como el desvío 4 de F9.
   3. Cifra todo **fuera** de la transacción, y hace **una sola** `adapter.transaction` con la tarjeta, las compras nuevas, las borradas y las marcas.
@@ -344,7 +348,9 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
    - textos de un solo espacio;
    - `y` con ±1 pt de diferencia en la misma fila;
    - textos desordenados dentro de la fila;
-   - un monto en DÓLARES que se distingue de uno en PESOS por el borde derecho.
+   - un monto en DÓLARES que se distingue de uno en PESOS por el borde derecho;
+   - `USD 20,00` suelto dentro de la referencia, y la base de `DB.RG 5617 30% (20,00)`: son descripción, no montos;
+   - la cotización `TC1570,000`.
 3. Rechazos, cada uno con la página y la fila:
    - sin encabezado de tabla;
    - la página 2 sin encabezado;
@@ -371,7 +377,9 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
    - `01/06` sin compra da `create` con 6 cuotas y un total de cuota × 6;
    - `03/06` sin compra da "lo que falta": 4 cuotas, fechadas en el cierre;
    - `02/06` con la `01/06` ya importada se marca sola;
-   - si esa compra se borró, o tiene otro monto, queda pendiente.
+   - si esa compra se borró, queda pendiente y se puede crear;
+   - si existe pero tiene otro monto, o no tiene cargo en P (el PDF del mes anterior, abierto después), queda pendiente **sin** crear;
+   - `importCardStatement` rechaza un `create` de una compra que ya existe (`already-imported`), en disco o en el mismo lote.
 10. **"Ya lo cargué":**
     - en un pago, con ±1 día sí y a 2 días no;
     - otra tarjeta, otra moneda o una compra ya vinculada no son candidatas;
@@ -446,7 +454,7 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
 ## 10. Riesgos
 
 1. **Safari y pdf.js:** solo se probó en Chromium. La versión *legacy* trae polyfills, pero el worker como módulo, el MIME de `.mjs` en GitHub Pages y la memoria del iPhone se ven recién en tu teléfono (paso 1 de la checklist).
-2. **El formato está descripto de memoria.** El generador del fixture imita lo que se sabe, y V1 a V8 cubren lo que no. Si el diseño real difiere (por ejemplo, la marca en otra columna, o los títulos con otro texto), las sumas rechazan el PDF sin cargar nada, y se ajusta el parser con el mensaje que veas.
+2. **El formato está descripto de memoria.** El generador del fixture imita lo que se sabe, y V1 a V11 cubren lo que no. Si el diseño real difiere (por ejemplo, la marca en otra columna, o los títulos con otro texto), las sumas rechazan el PDF sin cargar nada, y se ajusta el parser con el mensaje que veas.
 3. **El banco cambia el diseño:** pasa lo mismo que en el riesgo 2. Las dos sumas convierten cualquier cambio en un rechazo, nunca en una carga a medias.
 4. **Créditos parciales:** una devolución parcial de una compra solo se puede ignorar, y el total de la app queda arriba del banco por esa diferencia. Si pasa seguido, una fase puede sumar "ajustes" de tarjeta.
 5. **"Lo que falta" en cuotas viejas:** la fecha y el número de cuota que muestra el Historial no son los del banco. La nota lo aclara.
@@ -454,12 +462,13 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
 7. **Peso:** el precache casi cuadruplica (603 → 2.387 KiB). Es una vez por versión de pdf.js, pero en datos móviles se nota la primera vez. La alternativa (b) de la decisión 2 queda disponible.
 8. **`@napi-rs/canvas`:** una dependencia nativa opcional en el lockfile, que no entra al build. Si molesta en CI, se instala con `--omit=optional`.
 9. **Cambio de versión:** con la v8 en disco, una app anterior pide actualizar. Antes de publicar, hacé un backup, como con cada versión.
+10. **Tarjeta reemplazada a mitad de un plan:** si cambian los últimos 4, las cuotas siguientes no se marcan solas. Aparecen con "¿Es esta?" y se resuelven con un toque. No se duplican, porque la compra sí se encuentra por fecha, tarjeta de la app y monto (decisión 7).
 
 ---
 
 ## 11. Orden y trabajo en paralelo
 
-Una vez aprobadas las decisiones y contestadas V1 a V8:
+Una vez aprobadas las decisiones y contestadas V1 a V11 (V9 puede sumar el paso de la contraseña):
 
 | Tramo | Archivos propios | Puede ir en paralelo con |
 |---|---|---|
@@ -473,8 +482,9 @@ A y B no comparten archivos: pueden ir en dos sesiones a la vez. C y D, en orden
 ---
 
 ## 12. Lo que este plan no resuelve
-- **No hay un resumen de muestra en el repo** (y no lo va a haber). El fixture se arma de memoria y con V1 a V8.
+- **No hay un resumen de muestra en el repo** (y no lo va a haber). El fixture se arma de memoria y con V1 a V11.
 - **No se probó pdf.js en Safari ni en el iPhone:** solo en Chromium, con la CSP del build.
 - **No se sabe qué significan las marcas `*` y `K`:** se guardan crudas y no se usan.
 - **No se sabe si los créditos traen signo, ni dónde** (V3): el parser tiene que esperar esa respuesta.
 - **No se verificó el MIME de `.mjs` en GitHub Pages:** queda para después de publicar, con plan B (§2).
+- **No se sabe si la cuenta del TOTAL A PAGAR cierra** con los conceptos conocidos (V11). La segunda suma de la decisión 3 depende de eso.
