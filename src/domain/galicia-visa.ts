@@ -348,6 +348,30 @@ type DateField = (typeof DATE_LABELS)[keyof typeof DATE_LABELS];
 /** Hasta dónde arriba de su etiqueta puede estar una fecha (V8: cada fecha lleva la etiqueta debajo). */
 const MAX_LABEL_GAP = 40;
 
+const DATE_ORDER: readonly DateField[] = ['previousClosing', 'previousDue', 'closing', 'due', 'nextClosing', 'nextDue'];
+/** Cuánto pueden diferir en altura las fechas de una misma fila. */
+const SAME_ROW_GAP = 3;
+
+/** Las seis fechas de una sola fila, de izquierda a derecha y en orden cronológico; si no, nada. */
+function datesByPosition(
+  dates: readonly { date: LocalDate; page: number; y: number; center: number }[],
+): Partial<Record<DateField, LocalDate>> {
+  for (const first of dates) {
+    const row = dates
+      .filter((date) => date.page === first.page && Math.abs(date.y - first.y) <= SAME_ROW_GAP)
+      .sort((a, b) => a.center - b.center);
+    if (row.length !== DATE_ORDER.length) continue;
+    if (row.some((date, index) => index > 0 && date.date <= (row[index - 1]?.date ?? date.date))) continue;
+    const found: Partial<Record<DateField, LocalDate>> = {};
+    DATE_ORDER.forEach((field, index) => {
+      const date = row[index];
+      if (date !== undefined) found[field] = date.date;
+    });
+    return found;
+  }
+  return {};
+}
+
 function headerDates(rows: readonly Row[]): StatementHeaderDates {
   const labels: { field: DateField; page: number; y: number; center: number }[] = [];
   const dates: { date: LocalDate; page: number; y: number; center: number }[] = [];
@@ -383,6 +407,9 @@ function headerDates(rows: readonly Row[]): StatementHeaderDates {
     used.add(best);
     found[label.field] = date.date;
   }
+  // En el resumen real las etiquetas son dibujo, no texto (pdf.js no las extrae). Sin ninguna etiqueta,
+  // vale una sola fila con las seis fechas, de izquierda a derecha y en orden: el ciclo de facturación.
+  if (labels.length === 0) Object.assign(found, datesByPosition(dates));
   const { closing, due, nextClosing, nextDue } = found;
   if (closing === undefined || due === undefined || nextClosing === undefined || nextDue === undefined) {
     throw new StatementFormatError('missing-dates');

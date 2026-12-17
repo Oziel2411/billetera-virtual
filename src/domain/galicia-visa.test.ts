@@ -252,6 +252,20 @@ describe('parseGaliciaVisa: falla cerrada', () => {
     rejects({ dates: ['29-Oct-26', '10-Nov-26', '27-11-26', '09-Dic-26', '23-Dic-26', '05-Ene-27'] }, 'missing-dates');
   });
 
+  it('sin etiquetas en texto (en el resumen real son dibujo), toma las seis fechas en orden', () => {
+    const statement = parseGaliciaVisa(statementItems({ consumos: DEFAULT_CONSUMOS, labels: [] }));
+    expect(statement.dates).toStrictEqual({
+      previousClosing: '2026-10-29',
+      previousDue: '2026-11-10',
+      closing: '2026-11-27',
+      due: '2026-12-09',
+      nextClosing: '2026-12-23',
+      nextDue: '2027-01-05',
+    });
+    // Fuera de orden, no se adivina.
+    rejects({ labels: [], dates: ['29-Oct-26', '27-Nov-26', '10-Nov-26', '09-Dic-26', '23-Dic-26', '05-Ene-27'] }, 'missing-dates');
+  });
+
   it('sin ningún Total Consumos → layout-changed', () => {
     const items = statementItems({ consumos: DEFAULT_CONSUMOS }).filter((text) => !text.str.startsWith('TARJETA '));
     expect(() => parseGaliciaVisa(items)).toThrow(StatementFormatError);
