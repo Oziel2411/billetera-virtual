@@ -174,7 +174,7 @@ export async function extractPdfText(bytes: Uint8Array): Promise<PdfTextItem[]>
 
 ### 3.2 Una línea de consumo
 Una fila es un consumo si arranca con una fecha `^\d{2}-\d{2}-\d{2}$` en la columna FECHA y termina con un monto. Después:
-- **Marca:** un texto `*` o `K` en la columna de la marca, o el principio del texto de la referencia si pdf.js los juntó (`K ANTHROPIC…`). Se guarda cruda y no se usa: no se sabe qué significa (V3 no lo cubre, y no hace falta).
+- **Marca:** un texto `*` o `K` en la columna de la marca, o el principio del texto de la referencia si pdf.js los juntó (`K ANTHROPIC…`). Se guarda cruda y no se usa: no se sabe qué significa, y para importar no hace falta.
 - **Referencia:** el texto entre la marca y la cuota (o el comprobante). Se normalizan los espacios.
 - **Cuota:** `^\d{2}/\d{2}$`, en la columna CUOTA. Tiene que cumplir 1 ≤ NN ≤ MM ≤ 72 (`MAX_INSTALLMENTS`).
 - **Comprobante:** solo dígitos, en la columna COMPROBANTE. Puede faltar.
@@ -433,7 +433,7 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
    1. **Primero, el riesgo grande:** abrí Importar y elegí tu resumen. Si sale "Leyendo el resumen…" y después el resumen, pdf.js anda en tu Safari. Si queda colgado o da error, anotá el mensaje.
    2. El resumen coincide con el PDF: la cantidad de consumos, los cargos y las fechas.
    3. Las cuotas de compras que ya cargaste aparecen como "se marcan solas" o con "¿Es esta?".
-   4. Guardá todo, andá a Tarjetas: el total del resumen coincide con el TOTAL A PAGAR menos el saldo anterior, si este resumen no tiene pagos cargados.
+   4. Guardá todo y andá a Tarjetas: lo que la app dice que debés de este resumen coincide con los consumos más los cargos del PDF (el TOTAL A PAGAR sin el saldo anterior, los pagos ni la transferencia).
    5. Volvé a abrir el mismo PDF: no queda nada pendiente.
    6. El mes que viene, con el resumen nuevo, las cuotas `02/MM` se marcan solas.
    7. Probá en modo avión (después de haber importado una vez con conexión).
