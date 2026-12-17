@@ -229,3 +229,42 @@ export function monthsBetween(from: YearMonth, to: YearMonth): number {
   const b = splitMonth(to);
   return b.year * 12 + b.month - (a.year * 12 + a.month);
 }
+
+const SHORT_DATE_RE = /^([0-9]{2})-([0-9]{2})-([0-9]{2})$/;
+const SHORT_MONTH_DATE_RE = /^([0-9]{2})-([A-Za-z]{3})-([0-9]{2})$/;
+/** Meses abreviados en español, como los escribe el resumen de Galicia ("29-Oct-26"). "Set" también vale. */
+const SPANISH_MONTHS: Readonly<Record<string, number>> = {
+  ENE: 1,
+  FEB: 2,
+  MAR: 3,
+  ABR: 4,
+  MAY: 5,
+  JUN: 6,
+  JUL: 7,
+  AGO: 8,
+  SEP: 9,
+  SET: 9,
+  OCT: 10,
+  NOV: 11,
+  DIC: 12,
+};
+
+function shortYearDate(day: string, month: number, year: string): LocalDate | null {
+  const text = `20${year}-${String(month).padStart(2, '0')}-${day}`;
+  return isLocalDate(text) ? text : null;
+}
+
+/** `dd-mm-aa` (el detalle del resumen de Galicia, docs/PLAN-R4.md §3.2) → `20aa-mm-dd`. `null` si no es una fecha real. */
+export function parseShortDate(text: string): LocalDate | null {
+  const match = SHORT_DATE_RE.exec(text);
+  if (match === null) return null;
+  return shortYearDate(match[1] ?? '', parseInt(match[2] ?? '', 10), match[3] ?? '');
+}
+
+/** `dd-Mmm-aa` con el mes abreviado en español (la cabecera del resumen: "04-Dic-26") → `20aa-mm-dd`, o `null`. */
+export function parseShortMonthDate(text: string): LocalDate | null {
+  const match = SHORT_MONTH_DATE_RE.exec(text);
+  if (match === null) return null;
+  const month = SPANISH_MONTHS[(match[2] ?? '').toUpperCase()];
+  return month === undefined ? null : shortYearDate(match[1] ?? '', month, match[3] ?? '');
+}

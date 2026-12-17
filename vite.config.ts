@@ -36,7 +36,7 @@ export default defineConfig({
       injectRegister: false,
       strategies: 'generateSW',
       workbox: {
-        globPatterns: ['**/*.{js,css,html,png,svg,webmanifest,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,png,svg,webmanifest,woff2}'],
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
       },

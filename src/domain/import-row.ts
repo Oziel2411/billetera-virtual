@@ -1,7 +1,7 @@
 // Marca de una fila de un reporte ya procesada (docs/PLAN-F9.md §4). Colección `importRows`.
 import { InvalidEntityError, isRecord, readOneOf, readString } from './validation';
 
-export const IMPORT_PROVIDERS = ['mercadopago'] as const;
+export const IMPORT_PROVIDERS = ['mercadopago', 'galicia-visa'] as const;
 export type ImportProvider = (typeof IMPORT_PROVIDERS)[number];
 
 /**

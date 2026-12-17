@@ -1,6 +1,7 @@
 export { SessionProvider, useSession } from './session';
 export type { Session, SessionStatus } from './session';
 export {
+  CardStatementBatchError,
   CorruptDataError,
   FaceIdMismatchError,
   FaceIdSetupInterruptedError,
@@ -20,6 +21,8 @@ export { passkeysSupported } from './passkey';
 export type { FaceIdStep } from './session';
 export { DATA_VERSION, VaultStore } from './vault-store';
 export type {
+  CardStatementBatchInput,
+  CardStatementDecision,
   ConfirmOccurrenceInput,
   ImportBatchInput,
   ImportBatchResult,
@@ -29,6 +32,8 @@ export type {
   VaultSnapshot,
 } from './vault-store';
 export { readMpReport } from './import';
+export { MAX_PDF_BYTES, looksLikePdf, readCardStatement } from './pdf-text';
+export type { PdfSource } from './pdf-text';
 export type { ReportSource } from './import';
 export { backupReminder } from './backup';
 export type { BackupCounts, BackupSummary, DeviceState, PreparedBackup, StagedSummary } from './backup';

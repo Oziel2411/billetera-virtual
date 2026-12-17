@@ -1,4 +1,4 @@
-import type { MpRow, ValidationError } from '../domain';
+import type { MpRow, StatementCharge, StatementLine, ValidationError } from '../domain';
 
 export class InstallGuardError extends Error {
   override readonly name = 'InstallGuardError';
@@ -93,5 +93,21 @@ export class ImportBatchError extends Error {
     super('Una fila del lote no es válida.', { cause: validation });
     this.validation = validation;
     this.row = row;
+  }
+}
+
+/**
+ * Una decisión del lote de un resumen de tarjeta no pasó la validación (docs/PLAN-R4.md §5). No se
+ * guardó nada. Lleva la línea o el cargo, para que la pantalla diga cuál.
+ */
+export class CardStatementBatchError extends Error {
+  override readonly name = 'CardStatementBatchError';
+  readonly validation: ValidationError;
+  readonly item: StatementLine | StatementCharge;
+
+  constructor(validation: ValidationError, item: StatementLine | StatementCharge) {
+    super('Una línea del resumen no es válida.', { cause: validation });
+    this.validation = validation;
+    this.item = item;
   }
 }

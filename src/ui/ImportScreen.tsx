@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { orderAccounts, orderCategories, readMpReport } from '../app';
+import { looksLikePdf, orderAccounts, orderCategories, readCardStatement, readMpReport } from '../app';
 import type { ImportDecisionInput, VaultSnapshot, VaultStore } from '../app';
 import {
   DEFAULT_ACCOUNTS,
@@ -10,8 +10,14 @@ import {
   linkedTransactionIds,
   matchCandidates,
 } from '../domain';
-import type { Category, LocalDate, MpReport, MpRow, PendingRow, ProcessedRow } from '../domain';
-import { importBatchErrorMessage, importFileErrorMessage, unmarkErrorMessage } from './error-messages';
+import type { Category, GaliciaStatement, LocalDate, MpReport, MpRow, PendingRow, ProcessedRow } from '../domain';
+import { CardStatementImport } from './CardStatementImport';
+import {
+  importBatchErrorMessage,
+  importFileErrorMessage,
+  statementFileErrorMessage,
+  unmarkErrorMessage,
+} from './error-messages';
 import { decisionLabel, plural, rowHint } from './import-text';
 
 /** Lo que el usuario eligió para una fila, todavía sin guardar. */
@@ -61,12 +67,18 @@ interface ImportScreenProps {
   readonly hidden: boolean;
 }
 
-/** Importar el reporte de dinero en cuenta de Mercado Pago (docs/PLAN-F9.md §3). */
+/**
+ * Importar el reporte de dinero en cuenta de Mercado Pago (docs/PLAN-F9.md §3) o el resumen en PDF de
+ * la Visa de Galicia (docs/PLAN-R4.md §4). El PDF se reconoce por sus primeros bytes.
+ */
 export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const runningRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<MpReport | null>(null);
+  const [statement, setStatement] = useState<GaliciaStatement | null>(null);
+  /** La lectura del PDF en curso: se cancela si la pantalla se desmonta (por ejemplo, al bloquearse). */
+  const readingRef = useRef<AbortController | null>(null);
   const [choices, setChoices] = useState<ReadonlyMap<string, RowChoice>>(new Map());
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(new Map());
   const [yieldChoice, setYieldChoice] = useState<YieldChoice>(null);
@@ -75,6 +87,13 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   const [showProcessed, setShowProcessed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(
+    () => () => {
+      readingRef.current?.abort();
+    },
+    [],
+  );
 
   const accounts = useMemo(
     () => orderAccounts(snapshot.accounts).filter((account) => account.currency === 'ARS'),
@@ -161,15 +180,31 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
     setBusy(true);
     setError(null);
     setStatus(null);
+    const isPdf = await looksLikePdf(file).catch(() => false);
     try {
-      const next = await readMpReport(file);
-      setReport(next);
-      resetDecisions();
-      setShowProcessed(false);
+      if (isPdf) {
+        const controller = new AbortController();
+        readingRef.current = controller;
+        setReport(null);
+        setStatement(null);
+        setStatus('Leyendo el resumen…');
+        const next = await readCardStatement(file, controller.signal);
+        setStatus(null);
+        setStatement(next);
+      } else {
+        const next = await readMpReport(file);
+        setStatement(null);
+        setReport(next);
+        resetDecisions();
+        setShowProcessed(false);
+      }
     } catch (e) {
       setReport(null);
-      setError(importFileErrorMessage(e));
+      setStatement(null);
+      setStatus(null);
+      setError(isPdf ? statementFileErrorMessage(e) : importFileErrorMessage(e));
     } finally {
+      readingRef.current = null;
       // Así se puede volver a elegir el mismo archivo (por ejemplo, después de un bloqueo).
       if (fileRef.current !== null) fileRef.current.value = '';
       runningRef.current = false;
@@ -273,20 +308,20 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   return (
     <main className="import-screen" hidden={hidden}>
       <header className="home-header">
-        <h1>Importar de Mercado Pago</h1>
+        <h1>Importar</h1>
       </header>
 
       <section className="backup-section">
         <p className="hint">
-          Descargá el reporte de dinero en cuenta desde la web de Mercado Pago, pasalo a iCloud Drive y
-          elegilo acá. La app te muestra lo que todavía no cargaste.
+          Elegí el reporte de dinero en cuenta de Mercado Pago (.csv) o el resumen de la Visa de Galicia (.pdf).
+          La app te muestra lo que todavía no cargaste.
         </p>
         <label className="field">
-          <span>Reporte (.csv)</span>
+          <span>Reporte (.csv) o resumen (.pdf)</span>
           <input
             ref={fileRef}
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,text/csv,.pdf,application/pdf"
             disabled={busy}
             onChange={(event) => {
               void onFile(event);
@@ -305,6 +340,8 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
           {status}
         </p>
       )}
+
+      {statement !== null && <CardStatementImport key={statement.dates.closing} statement={statement} snapshot={snapshot} store={store} />}
 
       {report !== null && classified !== null && (
         <>

@@ -24,12 +24,15 @@ import {
   AmountParseError,
   CurrencyMismatchError,
   ImportFormatError,
+  StatementFormatError,
   formatDayLabel,
+  formatMoney,
   InvalidDateError,
   InvalidEntityError,
   ValidationError,
 } from '../domain';
-import type { AmountParseReason, ImportFormatReason, ValidationCode } from '../domain';
+import type { AmountParseReason, ImportFormatReason, StatementFormatReason, ValidationCode } from '../domain';
+import { CardStatementBatchError } from '../app';
 import type { DraftError } from '../app';
 import { IntegrityError, VaultChangedError, VaultExistsError } from '../storage';
 
@@ -401,4 +404,52 @@ export function unmarkErrorMessage(error: unknown): string {
   }
   if (error instanceof ValidationError && error.code === 'not-found') return 'Esa fila ya no estaba marcada.';
   return 'No se pudo cambiar. Probá de nuevo.';
+}
+
+const STATEMENT_FORMAT_MESSAGES: Record<StatementFormatReason, string> = {
+  'too-large': 'El archivo es demasiado grande para ser un resumen de tarjeta.',
+  'not-pdf': 'Ese archivo no es un PDF, o está dañado.',
+  'pdf-password': 'Ese PDF pide una contraseña: la app todavía no puede abrirlo.',
+  'no-text': 'Este PDF no tiene texto. ¿Es una foto o un escaneo?',
+  'not-galicia-visa': 'Ese PDF no es un resumen de la Visa de Galicia, o cambió su formato. No se importó nada.',
+  'layout-changed': 'El resumen tiene una página con un formato distinto. No se importó nada.',
+  'unknown-line': 'El resumen tiene una fila que la app no reconoce. No se importó nada.',
+  'bad-line': 'El resumen tiene una fila con un formato inesperado. No se importó nada.',
+  'totals-mismatch': 'Los consumos leídos no suman el total de la tarjeta. No se importó nada.',
+  'total-mismatch': 'Lo leído no suma el TOTAL A PAGAR. No se importó nada.',
+  'missing-dates': 'No se encontraron las fechas de cierre y vencimiento del resumen. No se importó nada.',
+  'usd-mismatch': 'Una compra en dólares tiene dos montos distintos. No se importó nada.',
+};
+
+/**
+ * Errores al abrir un resumen en PDF (docs/PLAN-R4.md §3.5). Lleva la página y la fila, nunca el texto
+ * del PDF. Con una suma que no da, dice cuánto suma y cuánto dice: lo ve solo el usuario, y le sirve
+ * para avisar qué pasó sin mandar el PDF.
+ */
+export function statementFileErrorMessage(error: unknown): string {
+  if (error instanceof StatementFormatError) {
+    let text = STATEMENT_FORMAT_MESSAGES[error.reason];
+    if (error.page !== null && error.row !== null) {
+      text += ` (fila ${String(error.row)} de la página ${String(error.page)})`;
+    }
+    const mismatch = error.mismatch;
+    if (mismatch !== null) {
+      const sum = formatMoney({ amountMinor: mismatch.sumMinor, currency: mismatch.currency });
+      const stated = formatMoney({ amountMinor: mismatch.statedMinor, currency: mismatch.currency });
+      text += ` La suma da ${mismatch.sumMinor < 0 ? '−' : ''}${sum} y el resumen dice ${mismatch.statedMinor < 0 ? '−' : ''}${stated}.`;
+    }
+    return text;
+  }
+  return 'No se pudo leer el PDF. Probá de nuevo.';
+}
+
+/** Errores al guardar un lote del resumen: dice qué línea, por su día y su texto. */
+export function cardStatementBatchErrorMessage(error: unknown): string {
+  if (error instanceof CardStatementBatchError) {
+    const item = error.item;
+    const where = item.kind === 'line' ? `El consumo del ${formatDayLabel(item.date)}, ${item.reference}` : `El cargo «${item.label}»`;
+    return `${where}: ${validationMessage(error.validation.code, 'save')} No se guardó nada.`;
+  }
+  if (error instanceof ValidationError) return `${VALIDATION_MESSAGES[error.code]} No se guardó nada.`;
+  return 'No se pudo guardar. No se guardó nada: probá de nuevo.';
 }

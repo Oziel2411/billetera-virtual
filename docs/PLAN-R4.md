@@ -25,8 +25,9 @@
 >
 > Estado al 17/12/2026:
 > - **Base:** `main` en `043de5d` (F0 a F9, R1 y R2), con `DATA_VERSION` 7.
-> - **Decisiones:** propuestas, **para aprobar** (§1).
-> - **Verificaciones:** V1 a V11, para que las contestes mirando tu resumen (§0). Ninguna te pide copiar datos.
+> - **Decisiones:** las 14, **aprobadas por el usuario** el 17/12, tal como están (§1).
+> - **Verificaciones:** contestadas V3, V4, V5, V8, V9 y V11. Sin contestar: V1, V2, V6, V7 y V10 (§13).
+> - **Implementado** el 17/12 en la rama `claude/r4-pdf-galicia-1ef5cf`. Los desvíos están en el §13.
 
 ---
 
@@ -488,3 +489,63 @@ A y B no comparten archivos: pueden ir en dos sesiones a la vez. C y D, en orden
 - **No se sabe si los créditos traen signo, ni dónde** (V3): el parser tiene que esperar esa respuesta.
 - **No se verificó el MIME de `.mjs` en GitHub Pages:** queda para después de publicar, con plan B (§2).
 - **No se sabe si la cuenta del TOTAL A PAGAR cierra** con los conceptos conocidos (V11). La segunda suma de la decisión 3 depende de eso.
+
+---
+
+## 13. Implementación (17/12): respuestas y desvíos
+
+### Lo que se supo del resumen real (solo el formato)
+- **V3:** el signo va adelante (`-628.867,46`). En el CONSOLIDADO, la transferencia lleva `-20,00` en DÓLARES. En ese resumen no hay devoluciones.
+- **V4:** un solo bloque "TARJETA NNNN Total Consumos", sin adicionales.
+- **V5:** el texto se puede extraer.
+- **V8:** la cabecera tiene **seis** fechas, cada una con su etiqueta debajo: "Cierre anterior", "Vencimiento anterior", "Cierre actual", "Vencimiento actual", "Próximo cierre" y "Próximo vencimiento". Van como `dd-Mmm-aa`, con el mes en español (`04-Dic-26`). En el detalle, `dd-mm-aa`.
+- **V9:** el PDF no pide contraseña.
+- **V11:** la cuenta da justo, en pesos y en dólares.
+- **Otros detalles:**
+  - hay cuotas con fecha de meses anteriores (`06-09-26 * … 03/03`);
+  - el IVA y la RG 5617 traen la base en el medio de la línea, y el monto es el último número;
+  - "Cuotas a vencer" ocupa dos renglones.
+- **Sin contestar:**
+  - **V1 y V2:** la clave de compra no usa el comprobante (desvío 3);
+  - **V6:** queda la regla actual de `inStatement`;
+  - **V7:** se usa la versión *legacy*, como estaba decidido;
+  - **V10:** no afecta el código.
+
+### Desvíos
+1. **pdf.js 6.5 ya no usa eval:** no tiene ningún `new Function`, y la opción `isEvalSupported` ya no existe. No se pasa. Se suma `useWorkerFetch: false`, para que el worker no intente bajar fuentes ni cMaps.
+2. **Montos, sin la tolerancia de 6 pt** del §3.1. Los títulos de las columnas pueden estar centrados, y su borde derecho no coincide con el de los montos. La regla que quedó:
+   - se lee desde la derecha;
+   - cada palabra con forma de monto, con el borde derecho pasando el de COMPROBANTE, va a la columna (PESOS o DÓLARES) con el borde derecho más cercano;
+   - va como mucho una por columna, y la primera que no cumple corta: lo demás es descripción.
+
+   Así, la base del IVA, el `USD 20,00` de una referencia y el `20,00` de "TRANSFERENCIA DEUDA" quedan como texto.
+3. **Clave de compra:** `galicia-visa|{últimos 4}|{fecha}|{referencia}|{MM}|`, sin el comprobante, porque V1 y V2 siguen sin respuesta. El comprobante desempata si hay varias compras con la misma clave.
+   - Clave de una línea: `…|{MM}|{NN}|{comprobante}|{moneda}|{monto}|{n}`.
+   - En un pago, dos compras iguales el mismo día son dos compras: la clave de compra se usa solo con cuotas (MM > 1).
+   - **Riesgo:** si el banco cambia la referencia de una cuota a otra, esa cuota no se marca sola. Aparece con "¿Es esta?".
+4. **Filas en un bloque:** cada fila con monto (que no sea del CONSOLIDADO) entra en un bloque. Un "Total Consumos" cierra el bloque como consumos de esa tarjeta, y el TOTAL A PAGAR, como cargos. Funciona igual con varias tarjetas.
+5. **Un cargo en 0,00 no se importa.**
+6. **Tarjeta por defecto:** la de la última compra importada desde un resumen, si sigue activa. Si no hay, la primera (por nombre). No se guarda aparte "la que elegiste".
+7. **Los cargos** se preseleccionan en "Cargos de tarjeta" cuando existe la categoría. Si no existe, quedan sin elegir hasta que la crees o elijas otra.
+8. **Guardar también aplica solo las fechas,** aunque no haya líneas resueltas.
+9. **El precache** quedó en 2.421 KiB (19 entradas). El chunk principal pasó de 534 a 567 KB (de 159 a 168 KB con gzip), por el parser, la conciliación y la pantalla. pdf.js sigue fuera de él.
+10. **El PDF inventado** de los tests sale de `src/app/pdf-fixture.ts`: Helvetica sin incrustar, armado a partir del fixture.
+
+### Verificado
+- `npx tsc -b`, `npx eslint .`, `npx vitest run` y `npm run build`, en verde. La CSP de `dist/index.html` no cambió.
+- **pdf.js real en Node** (`pdf-text.test.ts`): el PDF inventado da las mismas claves, fechas, cargos y totales que el fixture. Un PDF con contraseña da `pdf-password`.
+- **En `dev`, a 375×812, con una bóveda de prueba nueva:**
+  - el resumen, la información de pagos y de transferencia, y los pendientes;
+  - crear "Cargos de tarjeta";
+  - guardar un lote parcial, y la categoría sugerida para el segundo café;
+  - en Tarjetas, el resumen de noviembre da $ 66.804,18 y US$ 20,00 (consumos más cargos, igual que el PDF), con las fechas corregidas;
+  - la consola, sin errores.
+- **En `preview`, con la CSP:**
+  - el chunk diferido y el worker cargan desde el mismo origen, y no hay otros pedidos;
+  - no hay violaciones de CSP;
+  - los dos archivos están en el precache del service worker.
+
+### No verificado
+- **Safari en el iPhone,** y con el resumen real: es el paso 1 de la checklist (§9).
+- **Que GitHub Pages sirva `.mjs` como JavaScript:** se ve después de publicar.
+- **Sin conexión:** no lo probé con la red cortada. Solo verifiqué que el worker está en el precache.

@@ -19,20 +19,30 @@ import type {
   PaymentInput,
   RecurringRule,
   RuleInput,
+  StatementCharge,
+  StatementDates,
+  StatementLine,
   Transaction,
   TransactionInput,
   YearMonth,
 } from '../domain';
 import { EncryptedRepo, IntegrityError, newId } from '../storage';
 import type { StorageAdapter, WriteOp } from '../storage';
-import { CorruptDataError, ImportBatchError, ReadOnlyVaultError, UnsupportedDataVersionError } from './errors';
+import {
+  CardStatementBatchError,
+  CorruptDataError,
+  ImportBatchError,
+  ReadOnlyVaultError,
+  UnsupportedDataVersionError,
+} from './errors';
 
 /**
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
  * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
- * 7: objetivos de ahorro, `goals` (F6).
+ * 7: objetivos de ahorro, `goals` (F6). 8: filas importadas de un resumen de tarjeta, `importRows` con
+ * `provider: 'galicia-visa'` (R4): una app anterior no conoce ese proveedor.
  */
-export const DATA_VERSION = 7;
+export const DATA_VERSION = 8;
 
 /** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
 export interface ConfirmOccurrenceInput {
@@ -66,6 +76,44 @@ export interface ImportBatchResult {
   readonly rows: number;
   /** Movimientos creados. */
   readonly created: number;
+}
+
+/** Una decisión sobre una línea o un cargo de un resumen de tarjeta (docs/PLAN-R4.md §5). */
+export type CardStatementDecision =
+  /** Una compra nueva: en un pago, en cuotas o "lo que falta" (decisión 6). */
+  | { readonly kind: 'create'; readonly line: StatementLine; readonly categoryId: string }
+  /** Un interés, el IVA, una percepción u otro cargo: un gasto en pesos con la tarjeta (decisión 9). */
+  | { readonly kind: 'charge'; readonly charge: StatementCharge; readonly categoryId: string }
+  /** "Ya lo cargué", y las cuotas de una compra que ya está (se marcan solas). */
+  | { readonly kind: 'match'; readonly line: StatementLine; readonly transactionId: string }
+  | { readonly kind: 'ignore'; readonly item: StatementLine | StatementCharge }
+  /** "Anular la compra": un crédito borra la compra del mismo monto (decisión 8). */
+  | { readonly kind: 'cancel-purchase'; readonly line: StatementLine; readonly transactionId: string };
+
+export interface CardStatementBatchInput {
+  readonly cardId: string;
+  /** El resumen del PDF en la tarjeta (`statementPeriodOf`). */
+  readonly period: YearMonth;
+  /** Las fechas del PDF que se aplican (`planStatementDates`), en orden. Vacío si no se aplican. */
+  readonly dates: readonly StatementDates[];
+  readonly decisions: readonly CardStatementDecision[];
+}
+
+function itemOfDecision(decision: CardStatementDecision): StatementLine | StatementCharge {
+  switch (decision.kind) {
+    case 'create':
+    case 'match':
+    case 'cancel-purchase':
+      return decision.line;
+    case 'charge':
+      return decision.charge;
+    case 'ignore':
+      return decision.item;
+    default: {
+      const _exhaustive: never = decision;
+      return _exhaustive;
+    }
+  }
 }
 
 function rowsOfDecision(decision: ImportDecisionInput): readonly MpRow[] {
@@ -262,6 +310,10 @@ export class VaultStore {
     const goals = await this.loadAll('goals', this.goals);
     // Invariante: no hay objetivos en una bóveda anterior a la versión 7 (F6).
     if (settings.dataVersion < 7 && goals.length > 0) throw new CorruptDataError('goals');
+    // Invariante: no hay filas de un resumen de tarjeta en una bóveda anterior a la versión 8 (R4).
+    if (settings.dataVersion < 8 && importRows.some((mark) => mark.provider !== 'mercadopago')) {
+      throw new CorruptDataError('importRows');
+    }
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -722,6 +774,195 @@ export class VaultStore {
         ...s,
         importRows: removeById(s.importRows, id),
       }));
+    });
+  }
+
+  /**
+   * Guarda un lote de un resumen de tarjeta, todo o nada (docs/PLAN-R4.md §5): las fechas del PDF en la
+   * tarjeta, las compras, los cargos y las marcas, en una sola transacción. Si una decisión no es
+   * válida, lanza `CardStatementBatchError` con su línea y no escribe nada.
+   */
+  importCardStatement(input: CardStatementBatchInput): Promise<ImportBatchResult> {
+    return this.enqueue(async () => {
+      const s = this.snapshot;
+      const original = s.cards.find((card) => card.id === input.cardId);
+      if (original === undefined) throw new domain.ValidationError('unknown-card');
+      if (original.archived) throw new domain.ValidationError('archived-card');
+
+      // 1. Las fechas del PDF, en memoria: las compras nuevas se ubican con la tarjeta corregida.
+      let card = original;
+      for (const dates of input.dates) {
+        card = domain.setStatementDates(card, dates.period, dates.closing, dates.due, s.cardPayments);
+      }
+      const ctx = { ...s, cards: replaceById(s.cards, card) };
+
+      const usedKeys = new Set(s.importRows.map((mark) => mark.key));
+      const txById = new Map(s.transactions.map((tx) => [tx.id, tx]));
+      const newTransactions: Transaction[] = [];
+      const deletedTransactionIds = new Set<string>();
+      const newMarks: ImportRow[] = [];
+      const replacedMarks = new Map<string, ImportRow>();
+      /** Movimientos vinculados en este lote, con la clave de compra de la línea (vacía si no es una cuota). */
+      const linkedInBatch = new Map<string, string>();
+      let rowCount = 0;
+
+      const claim = (key: string): void => {
+        if (usedKeys.has(key)) throw new domain.ValidationError('already-imported');
+        usedKeys.add(key);
+        rowCount++;
+      };
+      const mark = (key: string, decision: ImportDecision, transactionId?: string): void => {
+        const base = { id: newId(), provider: domain.STATEMENT_PROVIDER, key, decision };
+        newMarks.push(transactionId === undefined ? base : { ...base, transactionId });
+      };
+      const expenseCategory = (categoryId: string): void => {
+        const category = s.categories.find((item) => item.id === categoryId);
+        if (category === undefined || category.kind !== 'expense') throw new domain.ValidationError('unknown-category');
+      };
+      const isPlanLine = (line: StatementLine): boolean => line.installment !== null && line.installment.count > 1;
+      /** Un movimiento vinculado a otra cosa que no sea otra cuota de la misma compra. */
+      const takenByOther = (txId: string, line: StatementLine): boolean => {
+        const purchaseKey = isPlanLine(line) ? line.purchaseKey : '';
+        const inBatch = linkedInBatch.get(txId);
+        if (inBatch !== undefined && (inBatch === '' || inBatch !== purchaseKey)) return true;
+        return domain.takenTransactionIds(s.importRows, line).has(txId);
+      };
+
+      for (const decision of input.decisions) {
+        const item = itemOfDecision(decision);
+        try {
+          switch (decision.kind) {
+            case 'create': {
+              const line = decision.line;
+              claim(line.key);
+              expenseCategory(decision.categoryId);
+              // Una compra se crea una sola vez (decisión 6): ni si ya está, ni dos veces en el lote.
+              const existing = domain.planTransactionFor(line, [...s.importRows, ...newMarks], [
+                ...s.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
+                ...newTransactions,
+              ]);
+              if (existing !== null) throw new domain.ValidationError('already-imported');
+              const purchase = domain.purchaseFor(line, card, input.period);
+              if (purchase === null) throw new domain.ValidationError('invalid-amount');
+              const tx = domain.createTransaction(
+                newId(),
+                {
+                  date: purchase.date,
+                  amountMinor: purchase.amountMinor,
+                  currency: line.currency,
+                  categoryId: decision.categoryId,
+                  source: { kind: 'card', cardId: card.id, installments: purchase.installments },
+                  note: purchase.note,
+                },
+                ctx,
+              );
+              newTransactions.push(tx);
+              linkedInBatch.set(tx.id, isPlanLine(line) ? line.purchaseKey : '');
+              mark(line.key, 'imported', tx.id);
+              break;
+            }
+            case 'charge': {
+              const charge = decision.charge;
+              claim(charge.key);
+              expenseCategory(decision.categoryId);
+              if (charge.credit) throw new domain.ValidationError('invalid-amount');
+              const date = domain.chargeDateOf(card, input.period);
+              if (date === null) throw new domain.ValidationError('invalid-date');
+              const tx = domain.createTransaction(
+                newId(),
+                {
+                  date,
+                  amountMinor: charge.amountMinor,
+                  currency: charge.currency,
+                  categoryId: decision.categoryId,
+                  source: { kind: 'card', cardId: card.id, installments: 1 },
+                  note: domain.chargeNote(charge),
+                },
+                ctx,
+              );
+              newTransactions.push(tx);
+              linkedInBatch.set(tx.id, '');
+              mark(charge.key, 'imported', tx.id);
+              break;
+            }
+            case 'match': {
+              const line = decision.line;
+              claim(line.key);
+              const tx = txById.get(decision.transactionId);
+              if (tx === undefined || deletedTransactionIds.has(tx.id)) throw new domain.ValidationError('not-found');
+              if (tx.source.kind !== 'card' || tx.source.cardId !== card.id || tx.currency !== line.currency) {
+                throw new domain.ValidationError('invalid-amount');
+              }
+              if (takenByOther(tx.id, line)) throw new domain.ValidationError('already-imported');
+              linkedInBatch.set(tx.id, isPlanLine(line) ? line.purchaseKey : '');
+              mark(line.key, 'matched', tx.id);
+              break;
+            }
+            case 'ignore': {
+              claim(decision.item.key);
+              mark(decision.item.key, 'ignored');
+              break;
+            }
+            case 'cancel-purchase': {
+              const line = decision.line;
+              claim(line.key);
+              if (!line.credit) throw new domain.ValidationError('invalid-amount');
+              const tx = txById.get(decision.transactionId);
+              if (tx === undefined || deletedTransactionIds.has(tx.id)) throw new domain.ValidationError('not-found');
+              if (
+                tx.source.kind !== 'card' ||
+                tx.source.cardId !== card.id ||
+                tx.currency !== line.currency ||
+                tx.amountMinor !== line.amountMinor
+              ) {
+                throw new domain.ValidationError('invalid-amount');
+              }
+              if (linkedInBatch.has(tx.id)) throw new domain.ValidationError('already-imported');
+              deletedTransactionIds.add(tx.id);
+              // Las marcas de esa compra pasan a "anulada", sin movimiento, como en F9.
+              for (const linkedMark of s.importRows) {
+                if (!domain.isLinked(linkedMark) || linkedMark.transactionId !== tx.id) continue;
+                const rest = Object.fromEntries(
+                  Object.entries(linkedMark).filter(([name]) => name !== 'transactionId'),
+                ) as Omit<ImportRow, 'transactionId'>;
+                replacedMarks.set(linkedMark.id, { ...rest, decision: 'refunded' });
+              }
+              mark(line.key, 'refunded');
+              break;
+            }
+            default: {
+              const _exhaustive: never = decision;
+              return _exhaustive;
+            }
+          }
+        } catch (error) {
+          if (error instanceof domain.ValidationError) throw new CardStatementBatchError(error, item);
+          throw error;
+        }
+      }
+
+      const cardChanged = card !== original;
+      const ops: WriteOp[] = [
+        ...(cardChanged ? [await this.cards.preparePut(card)] : []),
+        ...(await Promise.all(newTransactions.map((tx) => this.transactions.preparePut(tx)))),
+        ...[...deletedTransactionIds].map((txId) => this.transactions.prepareDelete(txId)),
+        ...(await Promise.all([...replacedMarks.values(), ...newMarks].map((item) => this.importRows.preparePut(item)))),
+      ];
+      if (ops.length > 0) {
+        await this.commit(ops, (current) => ({
+          ...current,
+          cards: cardChanged ? replaceById(current.cards, card) : current.cards,
+          transactions: [
+            ...current.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
+            ...newTransactions,
+          ],
+          importRows: [
+            ...current.importRows.map((item) => replacedMarks.get(item.id) ?? item),
+            ...newMarks,
+          ],
+        }));
+      }
+      return { rows: rowCount, created: newTransactions.length };
     });
   }
 

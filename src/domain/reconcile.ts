@@ -80,6 +80,8 @@ export function classifyRows(report: MpReport, importRows: readonly ImportRow[])
   // 3. La compra de un reintegro, importada en un reporte anterior.
   const importedPurchases = new Map<string, ImportRow & { readonly transactionId: string }>();
   for (const mark of importRows) {
+    // Las claves de otros proveedores (el resumen de tarjeta, R4) tienen otra forma.
+    if (mark.provider !== 'mercadopago') continue;
     const { sourceId, type } = keyParts(mark.key);
     if (type === SETTLEMENT && mark.decision === 'imported' && isLinked(mark)) importedPurchases.set(sourceId, mark);
   }

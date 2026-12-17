@@ -645,9 +645,34 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().goals).toStrictEqual([handGoal]);
   });
 
-  it('v8 → UnsupportedDataVersionError', async () => {
+  const galiciaMark = {
+    id: '99999999-0000-4000-8000-000000000003',
+    provider: 'galicia-visa',
+    key: 'galicia-visa|9999|2026-11-03|SUPERMERCADO EJEMPLO|1|1|012345|ARS|3333333|1',
+    decision: 'ignored',
+  };
+
+  it('un payload v7 con una marca de un resumen de tarjeta → CorruptBackupError (empieza en la v8)', async () => {
     const text = await sealHand(
-      handPayload(8, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+      handPayload(7, { cards: [], transactions: [], cardPayments: [], importRows: [galiciaMark], recurringRules: [], goals: [] }),
+    );
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v8 armado a mano, con una marca de un resumen de tarjeta → se restaura igual', async () => {
+    const staged = await stageBackupWithKey(
+      await sealHand(
+        handPayload(8, { cards: [], transactions: [], cardPayments: [], importRows: [galiciaMark], recurringRules: [], goals: [] }),
+      ),
+      key,
+    );
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().importRows).toStrictEqual([galiciaMark]);
+  });
+
+  it('v9 → UnsupportedDataVersionError', async () => {
+    const text = await sealHand(
+      handPayload(9, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
     );
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
@@ -982,6 +1007,40 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().goals).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+    });
+  }
+
+  for (const format of [1, 2] as const) {
+    it(`formato ${String(format)} con un payload v7 (sin marcas de resumen de tarjeta, R4) se restaura y migra a la 8`, async () => {
+      const payload = {
+        kind: 'billetera-backup-payload',
+        dataVersion: 7,
+        exportedOn: '2026-12-02',
+        collections: {
+          settings: [{ id: SETTINGS_ID, dataVersion: 7 }],
+          accounts: DEFAULT_ACCOUNTS,
+          categories: DEFAULT_CATEGORIES,
+          cards: [],
+          transactions: [],
+          cardPayments: [],
+          importRows: [],
+          recurringRules: [],
+          goals: [],
+        },
+        pad: '',
+      };
+      const sealed = await sealHand(payload);
+      const text = format === 1 ? await asFormat1(sealed) : sealed;
+      const staged = await stageBackup(new File([text], 'b.json'), PASSPHRASE);
+      expect(staged.summary.dataVersion).toBe(7);
+      const { adapter, name } = freshDb();
+      await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+      const dek = await unlockVault(reopen(name), PASSPHRASE);
+      const reopened = new VaultStore(reopen(name), dek);
+      await reopened.load();
+      expect(reopened.getSnapshot().importRows).toStrictEqual([]);
+      expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+      expect(DATA_VERSION).toBe(8);
     });
   }
 

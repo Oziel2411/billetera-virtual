@@ -121,7 +121,7 @@ export type { Occurrence, RecurringFrequency, RecurringRule, RecurringSchedule, 
 export { parseTransactionSource } from './transaction';
 export { committedAfter, committedCurrencies, compareMonths } from './stats';
 export type { CategoryChange, Change, Committed, CommittedMonth, CurrencyComparison, MonthComparison } from './stats';
-export { monthsBetween } from './dates';
+export { monthsBetween, parseShortDate, parseShortMonthDate } from './dates';
 export {
   GOAL_MOVEMENT_KINDS,
   INITIAL_NOTE,
@@ -140,3 +140,40 @@ export {
   updateGoal,
 } from './goal';
 export type { Goal, GoalInput, GoalMovement, GoalMovementInput, GoalMovementKind, GoalProgress, GoalStatus } from './goal';
+export {
+  STATEMENT_PROVIDER,
+  StatementFormatError,
+  normalizeText,
+  parseGaliciaVisa,
+  parseStatementAmount,
+} from './galicia-visa';
+export type {
+  GaliciaStatement,
+  PdfTextItem,
+  StatementCardTotal,
+  StatementCharge,
+  StatementChargeKind,
+  StatementFormatReason,
+  StatementHeaderDates,
+  StatementInfo,
+  StatementInfoKind,
+  StatementInstallment,
+  StatementLine,
+  StatementSumMismatch,
+} from './galicia-visa';
+export {
+  PERIOD_WARNING_DAYS,
+  cancelCandidates,
+  chargeDateOf,
+  chargeNote,
+  classifyStatement,
+  hasChargeInPeriod,
+  matchCardCandidates,
+  planStatementDates,
+  planTransactionFor,
+  purchaseFor,
+  statementPeriodOf,
+  suggestedCategoryId,
+  takenTransactionIds,
+} from './card-reconcile';
+export type { ClassifiedStatement, DatesPlan, NewPurchase, SkippedDatesReason, StatementPending, StatementPeriod } from './card-reconcile';

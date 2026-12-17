@@ -175,7 +175,7 @@ describe('VaultStore: objetivos (F6)', () => {
     expect(store.getSnapshot()).toBe(before);
   });
 
-  it('una bóveda v6 carga, migra a la 7 y conserva claves desconocidas', async () => {
+  it('una bóveda v6 carga, migra a la versión actual y conserva claves desconocidas', async () => {
     const { adapter, name } = freshDb();
     await new VaultStore(adapter, key).load();
     await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 6, futuro: { x: 1 } });
@@ -183,7 +183,7 @@ describe('VaultStore: objetivos (F6)', () => {
     expect(store.getSnapshot().goals).toStrictEqual([]);
     const after = await readSettings(adapter);
     expect(after['dataVersion']).toBe(DATA_VERSION);
-    expect(DATA_VERSION).toBe(7);
+    expect(DATA_VERSION).toBe(8);
     expect(after['futuro']).toStrictEqual({ x: 1 });
   });
 
