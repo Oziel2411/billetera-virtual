@@ -3,7 +3,8 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist', 'dev-dist', 'coverage', 'node_modules'] },
+  // .claude/: las carpetas de trabajo de otras sesiones (copias del repo con su propio node_modules).
+  { ignores: ['dist', 'dev-dist', 'coverage', 'node_modules', '.claude/**'] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   reactHooks.configs.flat.recommended,
