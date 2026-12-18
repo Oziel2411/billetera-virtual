@@ -123,9 +123,9 @@ export const DEFAULT_CONSOLIDATED: readonly FixtureRow[] = [
   {
     left: [
       [FIXTURE_COLUMNS.fecha, '10-11-26'],
-      [FIXTURE_COLUMNS.reference, 'TRANSFERENCIA DEUDA 20,00 TC1570,000'],
+      [FIXTURE_COLUMNS.reference, 'TRANSFERENCIA DEUDA 20,00 TC1450,000'],
     ],
-    pesos: '31.400,00',
+    pesos: '29.000,00',
     dollars: '-20,00',
   },
 ];
@@ -140,7 +140,7 @@ export const DEFAULT_CHARGES: readonly FixtureRow[] = [
 export const DEFAULT_CONSUMOS: readonly FixtureConsumo[] = [
   { date: '06-09-26', mark: '*', reference: 'TIENDA EJEMPLO', installment: '03/03', voucher: '004321', ars: 12_000_00 },
   { date: '03-11-26', mark: '*', reference: 'SUPERMERCADO EJEMPLO', voucher: '012345', ars: 33_333_33 },
-  { date: '05-11-26', mark: 'K', reference: 'ANTHROPIC* CLAUD in1UXlkqBUSD 20,00', voucher: '000111', usd: 20_00, mergeMark: true },
+  { date: '05-11-26', mark: 'K', reference: 'SERVICIO WEB* ab12CdEfGUSD 20,00', voucher: '000111', usd: 20_00, mergeMark: true },
   { date: '12-11-26', mark: '*', reference: 'FARMACIA INVENTADA', installment: '01/06', voucher: '778899', ars: 5_000_00 },
   { date: '20-11-26', mark: '*', reference: 'CAFE DE PRUEBA', voucher: '000222', ars: 2_500_00 },
   { date: '20-11-26', mark: '*', reference: 'CAFE DE PRUEBA', voucher: '000222', ars: 2_500_00 },

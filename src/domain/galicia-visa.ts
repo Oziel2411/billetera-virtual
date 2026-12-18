@@ -121,7 +121,7 @@ export interface StatementInfo {
   readonly kind: StatementInfoKind;
   readonly ars: number;
   readonly usd: number;
-  /** Con `debt-transfer`: la cotización, en milésimos de peso por dólar (`TC1570,000` → 1_570_000). */
+  /** Con `debt-transfer`: la cotización, en milésimos de peso por dólar (`TC1450,000` → 1_450_000). */
   readonly rateMilli: number | null;
 }
 

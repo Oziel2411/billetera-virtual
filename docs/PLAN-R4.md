@@ -40,7 +40,7 @@ El formato se describe de memoria, a partir de un resumen real que **no está en
 2. **CONSOLIDADO:**
    - el saldo anterior;
    - "SU PAGO EN PESOS";
-   - "TRANSFERENCIA DEUDA … TC1570,000": la deuda en dólares del resumen anterior, pasada a pesos con esa cotización.
+   - "TRANSFERENCIA DEUDA … TC1450,000": la deuda en dólares del resumen anterior, pasada a pesos con esa cotización.
 3. **DETALLE DEL CONSUMO.** Columnas:
 
    | Columna | Forma | Ejemplo inventado |
@@ -53,7 +53,7 @@ El formato se describe de memoria, a partir de un resumen real que **no está en
    | PESOS | `33.333,33` | |
    | DÓLARES | `20,00` | |
 
-   Una compra en dólares repite el monto al final de la referencia, por ejemplo `ANTHROPIC* CLAUD in1UXlkqBUSD 20,00`.
+   Una compra en dólares repite el monto al final de la referencia, por ejemplo `SERVICIO WEB* ab12CdEfGUSD 20,00`.
 
 **El detalle sigue en la página 2,** y después vienen:
 4. "TARJETA NNNN Total Consumos de …", el total de cada tarjeta;
@@ -65,7 +65,7 @@ El formato se describe de memoria, a partir de un resumen real que **no está en
 
 ### Lo que mostró pdf.js (prueba del 17/12, con un PDF inventado)
 - Cada texto llega con su página, su `x`, su `y` y su ancho. Una fila de la tabla se arma juntando los textos con la misma `y`.
-- **Un texto no es una celda.** pdf.js junta los textos que están muy cerca: en la prueba, la marca `K` y la referencia llegaron como un solo texto (`K ANTHROPIC* CLAUD …`), y el `*` de la otra fila llegó separado. También agrega textos de solo un espacio entre columnas.
+- **Un texto no es una celda.** pdf.js junta los textos que están muy cerca: en la prueba, la marca `K` y la referencia llegaron como un solo texto (`K SERVICIO WEB* …`), y el `*` de la otra fila llegó separado. También agrega textos de solo un espacio entre columnas.
 - Conclusión: el parser no puede contar celdas. Ubica cada dato por su posición en `x` y por su forma (§3).
 
 ### Verificaciones para vos (mirando tu resumen, sin copiar nada)
@@ -176,7 +176,7 @@ export async function extractPdfText(bytes: Uint8Array): Promise<PdfTextItem[]>
 
 ### 3.2 Una línea de consumo
 Una fila es un consumo si arranca con una fecha `^\d{2}-\d{2}-\d{2}$` en la columna FECHA y termina con un monto. Después:
-- **Marca:** un texto `*` o `K` en la columna de la marca, o el principio del texto de la referencia si pdf.js los juntó (`K ANTHROPIC…`). Se guarda cruda y no se usa: no se sabe qué significa, y para importar no hace falta.
+- **Marca:** un texto `*` o `K` en la columna de la marca, o el principio del texto de la referencia si pdf.js los juntó (`K SERVICIO WEB…`). Se guarda cruda y no se usa: no se sabe qué significa, y para importar no hace falta.
 - **Referencia:** el texto entre la marca y la cuota (o el comprobante). Se normalizan los espacios.
 - **Cuota:** `^\d{2}/\d{2}$`, en la columna CUOTA. Tiene que cumplir 1 ≤ NN ≤ MM ≤ 72 (`MAX_INSTALLMENTS`).
 - **Comprobante:** solo dígitos, en la columna COMPROBANTE. Puede faltar.
@@ -188,7 +188,7 @@ Una fila es un consumo si arranca con una fecha `^\d{2}-\d{2}-\d{2}$` en la colu
 - **CONSOLIDADO:** cada fila con monto se clasifica por su texto:
   - "SALDO ANTERIOR";
   - "SU PAGO" (pago);
-  - "TRANSFERENCIA DEUDA", con la cotización que sigue a `TC`. La cotización tiene su propia forma (`^\d+,\d{3}$`, como `1570,000`: tres decimales y sin punto de miles) y se guarda en milésimos, solo para mostrarla.
+  - "TRANSFERENCIA DEUDA", con la cotización que sigue a `TC`. La cotización tiene su propia forma (`^\d+,\d{3}$`, como `1450,000`: tres decimales y sin punto de miles) y se guarda en milésimos, solo para mostrarla.
 
   **Una fila con monto que no se reconoce, se rechaza** (`unknown-line`, con página y número de fila).
 - **"TARJETA NNNN Total Consumos de …":** cierra el bloque de esa tarjeta. Los consumos desde el bloque anterior tienen que sumar ese total, en cada moneda. Si no: `totals-mismatch`.
@@ -345,13 +345,13 @@ Todos con datos inventados. **Ningún dato real, y ningún PDF real.**
    - las cuatro fechas;
    - los últimos 4 de cada bloque.
 2. **Posiciones reales de pdf.js:**
-   - la marca pegada a la referencia (`K ANTHROPIC…`) y separada;
+   - la marca pegada a la referencia (`K SERVICIO WEB…`) y separada;
    - textos de un solo espacio;
    - `y` con ±1 pt de diferencia en la misma fila;
    - textos desordenados dentro de la fila;
    - un monto en DÓLARES que se distingue de uno en PESOS por el borde derecho;
    - `USD 20,00` suelto dentro de la referencia, y la base de `DB.RG 5617 30% (20,00)`: son descripción, no montos;
-   - la cotización `TC1570,000`.
+   - la cotización `TC1450,000`.
 3. Rechazos, cada uno con la página y la fila:
    - sin encabezado de tabla;
    - la página 2 sin encabezado;

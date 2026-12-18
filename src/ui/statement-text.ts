@@ -16,7 +16,7 @@ export function lineAmount(line: StatementLine): string {
   return `${line.credit ? '+ ' : ''}${formatMoney({ amountMinor: line.amountMinor, currency: line.currency })}`;
 }
 
-/** La cotización de una transferencia de deuda, en milésimos (`TC1570,000` → "$ 1.570,000"). */
+/** La cotización de una transferencia de deuda, en milésimos (`TC1450,000` → "$ 1.450,000"). */
 export function rateLabel(rateMilli: number): string {
   const units = Math.floor(rateMilli / 1000);
   const thousandths = String(rateMilli % 1000).padStart(3, '0');

@@ -130,7 +130,7 @@ describe('importCardStatement', () => {
     expect(notes).toStrictEqual([
       ['Cuota 3 de 3 · TIENDA EJEMPLO', 'ARS', 12_000_00, 1, '2026-11-27'],
       ['SUPERMERCADO EJEMPLO', 'ARS', 33_333_33, 1, '2026-11-03'],
-      ['ANTHROPIC* CLAUD in1UXlkqBUSD 20,00', 'USD', 20_00, 1, '2026-11-05'],
+      ['SERVICIO WEB* ab12CdEfGUSD 20,00', 'USD', 20_00, 1, '2026-11-05'],
       ['FARMACIA INVENTADA', 'ARS', 30_000_00, 6, '2026-11-12'],
       ['INTERESES FINANCIACION', 'ARS', 1_111_11, 1, '2026-11-27'],
     ]);

@@ -70,7 +70,7 @@ describe('parseStatementAmount', () => {
   });
 
   it('rechaza otras formas', () => {
-    for (const text of ['1.234,5', '1,234.50', '12.34,56', '1234,56', '30000,00', 'TC1570,000', '20', '-', '1.234,56-']) {
+    for (const text of ['1.234,5', '1,234.50', '12.34,56', '1234,56', '30000,00', 'TC1450,000', '20', '-', '1.234,56-']) {
       expect(parseStatementAmount(text)).toBeNull();
     }
   });
@@ -90,7 +90,7 @@ describe('parseGaliciaVisa: un resumen válido', () => {
     expect(statement.lines.map((line) => [line.date, line.reference, line.currency, line.amountMinor])).toStrictEqual([
       ['2026-09-06', 'TIENDA EJEMPLO', 'ARS', 12_000_00],
       ['2026-11-03', 'SUPERMERCADO EJEMPLO', 'ARS', 33_333_33],
-      ['2026-11-05', 'ANTHROPIC* CLAUD in1UXlkqBUSD 20,00', 'USD', 20_00],
+      ['2026-11-05', 'SERVICIO WEB* ab12CdEfGUSD 20,00', 'USD', 20_00],
       ['2026-11-12', 'FARMACIA INVENTADA', 'ARS', 5_000_00],
       ['2026-11-20', 'CAFE DE PRUEBA', 'ARS', 2_500_00],
       ['2026-11-20', 'CAFE DE PRUEBA', 'ARS', 2_500_00],
@@ -111,10 +111,10 @@ describe('parseGaliciaVisa: un resumen válido', () => {
     expect(statement.info).toStrictEqual([
       { kind: 'previous-balance', ars: 150_000_00, usd: 20_00, rateMilli: null },
       { kind: 'payment', ars: -150_000_00, usd: 0, rateMilli: null },
-      { kind: 'debt-transfer', ars: 31_400_00, usd: -20_00, rateMilli: 1_570_000 },
+      { kind: 'debt-transfer', ars: 29_000_00, usd: -20_00, rateMilli: 1_450_000 },
     ]);
     expect(statement.cards).toStrictEqual([{ last4: '9999', ars: 55_333_33, usd: 20_00 }]);
-    expect(statement.total).toStrictEqual({ ars: 31_400_00 + 55_333_33 + 10_344_44, usd: 20_00 });
+    expect(statement.total).toStrictEqual({ ars: 29_000_00 + 55_333_33 + 10_344_44, usd: 20_00 });
   });
 
   it('la marca suelta o pegada a la referencia da lo mismo', () => {
@@ -216,7 +216,7 @@ describe('parseGaliciaVisa: falla cerrada', () => {
   it('el TOTAL A PAGAR que no da → total-mismatch', () => {
     const error = rejects({ total: { ars: 1_00, usd: 20_00 } }, 'total-mismatch');
     expect(error.mismatch?.currency).toBe('ARS');
-    rejects({ total: { ars: 31_400_00 + 55_333_33 + 10_344_44, usd: 0 } }, 'total-mismatch');
+    rejects({ total: { ars: 29_000_00 + 55_333_33 + 10_344_44, usd: 0 } }, 'total-mismatch');
   });
 
   it('una fila con monto que no se reconoce, antes del total de la tarjeta → unknown-line', () => {
@@ -230,7 +230,7 @@ describe('parseGaliciaVisa: falla cerrada', () => {
 
   it('USD en la referencia con otro monto en DÓLARES → usd-mismatch', () => {
     rejects(
-      { consumos: [{ date: '05-11-26', reference: 'SERVICIO in1UXlkqBUSD 20,00', voucher: '000111', usd: 21_00 }] },
+      { consumos: [{ date: '05-11-26', reference: 'SERVICIO ab12CdEfGUSD 20,00', voucher: '000111', usd: 21_00 }] },
       'usd-mismatch',
     );
   });

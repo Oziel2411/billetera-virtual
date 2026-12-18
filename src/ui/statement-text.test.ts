@@ -31,7 +31,7 @@ describe('textos del resumen', () => {
   });
 
   it('la cotización', () => {
-    expect(rateLabel(1_570_000)).toBe('$ 1.570,000');
+    expect(rateLabel(1_450_000)).toBe('$ 1.450,000');
     expect(rateLabel(1_234_567)).toBe('$ 1.234,567');
   });
 
