@@ -10,7 +10,8 @@ export {
   setCardDays,
   setStatementDates,
 } from './card';
-export type { Card, CardDaysInput, CardInput, StatementDates } from './card';
+export type { Card, CardDaysInput, CardInput, StatementDates, StatementMinimum } from './card';
+export { MINIMUM_PAYMENT_KEYS, hasMinimumPayment } from './card';
 export { AmountParseError, formatAmountInput, formatMoney, parseAmountInput } from './amount-format';
 export type { AmountParseReason } from './amount-format';
 export {
@@ -158,6 +159,7 @@ export type {
   StatementInfo,
   StatementInfoKind,
   StatementInstallment,
+  StatementMinimumPayment,
   StatementLine,
   StatementSumMismatch,
 } from './galicia-visa';

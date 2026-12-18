@@ -22,3 +22,19 @@ export function rateLabel(rateMilli: number): string {
   const thousandths = String(rateMilli % 1000).padStart(3, '0');
   return `$ ${String(units).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${thousandths}`;
 }
+
+/** "$ 12.345,00" (y "US$ 12,34" si hay), o vacío si no hay mínimo (R4b). */
+export function minimumAmounts(ars: number | undefined, usd: number | undefined): string {
+  return [
+    ars === undefined ? null : formatMoney({ amountMinor: ars, currency: 'ARS' }),
+    usd === undefined ? null : formatMoney({ amountMinor: usd, currency: 'USD' }),
+  ]
+    .filter((text) => text !== null)
+    .join(' y ');
+}
+
+/** ", pago mínimo $ 12.345,00", o vacío si no hay mínimo. */
+export function minimumLabel(ars: number | undefined, usd: number | undefined): string {
+  const amounts = minimumAmounts(ars, usd);
+  return amounts === '' ? '' : `, pago mínimo ${amounts}`;
+}

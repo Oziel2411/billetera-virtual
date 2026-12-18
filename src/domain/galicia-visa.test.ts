@@ -64,13 +64,13 @@ describe('parseShortDate y parseShortMonthDate', () => {
 describe('parseStatementAmount', () => {
   it('lee punto de miles, coma decimal y el signo adelante', () => {
     expect(parseStatementAmount('33.333,33')).toBe(3_333_333);
-    expect(parseStatementAmount('-628.867,46')).toBe(-62_886_746);
+    expect(parseStatementAmount('-123.456,78')).toBe(-12_345_678);
     expect(parseStatementAmount('20,00')).toBe(2000);
     expect(parseStatementAmount('1.234.567,89')).toBe(123_456_789);
   });
 
   it('rechaza otras formas', () => {
-    for (const text of ['1.234,5', '1,234.50', '12.34,56', '1234,56', '32080,00', 'TC1570,000', '20', '-', '1.234,56-']) {
+    for (const text of ['1.234,5', '1,234.50', '12.34,56', '1234,56', '30000,00', 'TC1570,000', '20', '-', '1.234,56-']) {
       expect(parseStatementAmount(text)).toBeNull();
     }
   });
@@ -104,9 +104,9 @@ describe('parseGaliciaVisa: un resumen válido', () => {
     expect(statement.lines.every((line) => line.cardLast4 === '9999' && !line.credit)).toBe(true);
 
     expect(statement.charges.map((charge) => [charge.chargeKind, charge.label, charge.amountMinor])).toStrictEqual([
-      ['interest', 'INTERESES FINANCIACION', 1_526_32],
-      ['vat', 'DB IVA $ 21% 1.526,32', 320_53],
-      ['perception', 'DB.RG 5617 30% ( 32080,00 )', 9_624_00],
+      ['interest', 'INTERESES FINANCIACION', 1_111_11],
+      ['vat', 'DB IVA $ 21% 1.111,11', 233_33],
+      ['perception', 'DB.RG 5617 30% ( 30000,00 )', 9_000_00],
     ]);
     expect(statement.info).toStrictEqual([
       { kind: 'previous-balance', ars: 150_000_00, usd: 20_00, rateMilli: null },
@@ -114,7 +114,7 @@ describe('parseGaliciaVisa: un resumen válido', () => {
       { kind: 'debt-transfer', ars: 31_400_00, usd: -20_00, rateMilli: 1_570_000 },
     ]);
     expect(statement.cards).toStrictEqual([{ last4: '9999', ars: 55_333_33, usd: 20_00 }]);
-    expect(statement.total).toStrictEqual({ ars: 31_400_00 + 55_333_33 + 11_470_85, usd: 20_00 });
+    expect(statement.total).toStrictEqual({ ars: 31_400_00 + 55_333_33 + 10_344_44, usd: 20_00 });
   });
 
   it('la marca suelta o pegada a la referencia da lo mismo', () => {
@@ -216,7 +216,7 @@ describe('parseGaliciaVisa: falla cerrada', () => {
   it('el TOTAL A PAGAR que no da → total-mismatch', () => {
     const error = rejects({ total: { ars: 1_00, usd: 20_00 } }, 'total-mismatch');
     expect(error.mismatch?.currency).toBe('ARS');
-    rejects({ total: { ars: 31_400_00 + 55_333_33 + 11_470_85, usd: 0 } }, 'total-mismatch');
+    rejects({ total: { ars: 31_400_00 + 55_333_33 + 10_344_44, usd: 0 } }, 'total-mismatch');
   });
 
   it('una fila con monto que no se reconoce, antes del total de la tarjeta → unknown-line', () => {
@@ -295,5 +295,24 @@ describe('parseGaliciaVisa: el CONSOLIDADO', () => {
   it('sin transferencia ni pago, también suma', () => {
     const statement = parse({ consolidated: [must(DEFAULT_CONSOLIDATED[0])] });
     expect(statement.info.map((info) => info.kind)).toStrictEqual(['previous-balance']);
+  });
+});
+
+describe('parseGaliciaVisa: el pago mínimo (R4b)', () => {
+  it('lee el pago mínimo en pesos de la cabecera', () => {
+    expect(parse().minimumPayment).toStrictEqual({ ars: 12_345_00, usd: null });
+  });
+
+  it('lee también el de dólares, si está', () => {
+    expect(parse({ minimum: { ars: '12.345,00', usd: '12,34' } }).minimumPayment).toStrictEqual({ ars: 12_345_00, usd: 12_34 });
+  });
+
+  it('sin el bloque, o con el título sin monto, es null y no rechaza el PDF', () => {
+    expect(parse({ minimum: null }).minimumPayment).toBeNull();
+    expect(parse({ minimum: {} }).minimumPayment).toBeNull();
+  });
+
+  it('funciona también sin las etiquetas de las fechas', () => {
+    expect(parse({ labels: [] }).minimumPayment).toStrictEqual({ ars: 12_345_00, usd: null });
   });
 });

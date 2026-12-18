@@ -40,9 +40,10 @@ import {
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
  * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
  * 7: objetivos de ahorro, `goals` (F6). 8: filas importadas de un resumen de tarjeta, `importRows` con
- * `provider: 'galicia-visa'` (R4): una app anterior no conoce ese proveedor.
+ * `provider: 'galicia-visa'` (R4): una app anterior no conoce ese proveedor. 9: el pago mínimo en las
+ * correcciones de un resumen (`card.overrides`, R4b).
  */
-export const DATA_VERSION = 8;
+export const DATA_VERSION = 9;
 
 /** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
 export interface ConfirmOccurrenceInput {
@@ -94,7 +95,7 @@ export interface CardStatementBatchInput {
   readonly cardId: string;
   /** El resumen del PDF en la tarjeta (`statementPeriodOf`). */
   readonly period: YearMonth;
-  /** Las fechas del PDF que se aplican (`planStatementDates`), en orden. Vacío si no se aplican. */
+  /** Las fechas del PDF que se aplican (`planStatementDates`), en orden, con el pago mínimo. Vacío si no se aplican. */
   readonly dates: readonly StatementDates[];
   readonly decisions: readonly CardStatementDecision[];
 }
@@ -313,6 +314,10 @@ export class VaultStore {
     // Invariante: no hay filas de un resumen de tarjeta en una bóveda anterior a la versión 8 (R4).
     if (settings.dataVersion < 8 && importRows.some((mark) => mark.provider !== 'mercadopago')) {
       throw new CorruptDataError('importRows');
+    }
+    // Invariante: no hay pagos mínimos guardados en una bóveda anterior a la versión 9 (R4b).
+    if (settings.dataVersion < 9 && cards.some((card) => domain.hasMinimumPayment(card))) {
+      throw new CorruptDataError('cards');
     }
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
@@ -792,7 +797,7 @@ export class VaultStore {
       // 1. Las fechas del PDF, en memoria: las compras nuevas se ubican con la tarjeta corregida.
       let card = original;
       for (const dates of input.dates) {
-        card = domain.setStatementDates(card, dates.period, dates.closing, dates.due, s.cardPayments);
+        card = domain.setStatementDates(card, dates.period, dates.closing, dates.due, s.cardPayments, dates);
       }
       const ctx = { ...s, cards: replaceById(s.cards, card) };
 

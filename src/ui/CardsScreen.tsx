@@ -33,6 +33,7 @@ import type {
   YearMonth,
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
+import { minimumAmounts } from './statement-text';
 
 const DOLLAR_LABELS: Record<DollarType, string> = {
   oficial: 'Oficial',
@@ -378,7 +379,8 @@ function StatementBlock({ title, card, period, transactions, categories, payment
 
   const closing = closingOf(card, period);
   const due = dueOf(card, period);
-  const corrected = card.overrides.some((item) => item.period === period);
+  const override = card.overrides.find((item) => item.period === period);
+  const corrected = override !== undefined;
   const balance = useMemo(() => {
     try {
       return statementBalance(card, transactions, payments, period);
@@ -439,6 +441,11 @@ function StatementBlock({ title, card, period, transactions, categories, payment
         Cierra {closing === null ? '—' : formatDayLabel(closing)} · vence {due === null ? '—' : formatDayLabel(due)}
         {corrected ? ' · corregido' : ''}
       </p>
+      {(override?.minimumPaymentMinor !== undefined || override?.minimumPaymentUsdMinor !== undefined) && (
+        <p className="hint">
+          Pago mínimo: {minimumAmounts(override.minimumPaymentMinor, override.minimumPaymentUsdMinor)}
+        </p>
+      )}
       {balance === null ? (
         <p>Total no disponible</p>
       ) : (

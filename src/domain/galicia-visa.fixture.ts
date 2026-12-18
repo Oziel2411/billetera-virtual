@@ -100,6 +100,8 @@ export interface FixtureSpec {
   readonly total?: { readonly ars: number; readonly usd: number };
   /** La página 2 sin el encabezado de la tabla. */
   readonly page2WithoutHeader?: boolean;
+  /** El "PAGO MINIMO" de la cabecera (R4b). Por defecto, en pesos; `null`, sin el bloque. */
+  readonly minimum?: { readonly ars?: string; readonly usd?: string } | null;
   /** Filas sueltas que se agregan antes del total de la tarjeta (para probar rechazos). */
   readonly extraBeforeTotal?: readonly FixtureRow[];
 }
@@ -130,9 +132,9 @@ export const DEFAULT_CONSOLIDATED: readonly FixtureRow[] = [
 
 /** Los cargos de ejemplo, con la base de cálculo en el medio, como en el resumen. */
 export const DEFAULT_CHARGES: readonly FixtureRow[] = [
-  { left: [[FIXTURE_COLUMNS.reference, 'INTERESES FINANCIACION']], pesos: '1.526,32' },
-  { left: [[FIXTURE_COLUMNS.reference, 'DB IVA $ 21%'], [FIXTURE_COLUMNS.installment - 30, '1.526,32']], pesos: '320,53' },
-  { left: [[FIXTURE_COLUMNS.reference, 'DB.RG 5617 30% ( 32080,00 )']], pesos: '9.624,00' },
+  { left: [[FIXTURE_COLUMNS.reference, 'INTERESES FINANCIACION']], pesos: '1.111,11' },
+  { left: [[FIXTURE_COLUMNS.reference, 'DB IVA $ 21%'], [FIXTURE_COLUMNS.installment - 30, '1.111,11']], pesos: '233,33' },
+  { left: [[FIXTURE_COLUMNS.reference, 'DB.RG 5617 30% ( 30000,00 )']], pesos: '9.000,00' },
 ];
 
 export const DEFAULT_CONSUMOS: readonly FixtureConsumo[] = [
@@ -202,6 +204,17 @@ export function statementItems(spec: FixtureSpec): PdfTextItem[] {
   dates.forEach((date, index) => items.push(item(1, 30 + index * 90, 780, date)));
   labels.forEach((label, index) => items.push(item(1, 22 + index * 90, 769, label)));
   items.push(item(1, 30, 755, 'Saldo actual $ 999.999,99'));
+  // "PAGO MINIMO", con "En pesos" (y "En dólares") debajo y el monto debajo de cada uno, como en el resumen.
+  const minimum = spec.minimum === undefined ? { ars: '12.345,00' } : spec.minimum;
+  if (minimum !== null) {
+    items.push(item(1, 430, 810, 'PAGO MINIMO'));
+    if (minimum.ars !== undefined) {
+      items.push(item(1, 440, 800, 'En pesos'), item(1, 440, 790, `$ ${minimum.ars}`));
+    }
+    if (minimum.usd !== undefined) {
+      items.push(item(1, 510, 800, 'En dólares'), item(1, 510, 790, `U$S ${minimum.usd}`));
+    }
+  }
 
   let y = 740;
   const next = (): number => {

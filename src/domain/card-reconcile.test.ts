@@ -9,6 +9,7 @@ import {
   purchaseFor,
   statementPeriodOf,
   suggestedCategoryId,
+  statementFor,
   takenTransactionIds,
 } from './index';
 import type { Card, Category, CardPayment, ImportRow, StatementLine, Transaction, YearMonth } from './index';
@@ -85,9 +86,10 @@ describe('planStatementDates', () => {
   // La app espera el cierre el 26: el PDF dice 27.
   const CARD: Card = { ...VISA, closingDay: 26 };
 
-  it('aplica el cierre y el vencimiento del resumen y del siguiente', () => {
+  it('aplica el cierre y el vencimiento del resumen anterior, del actual y del siguiente', () => {
     const plan = planStatementDates(CARD, NOV, statement.dates, []);
     expect(plan.applied).toStrictEqual([
+      { period: '2026-10', closing: '2026-10-29', due: '2026-11-10' },
       { period: '2026-11', closing: '2026-11-27', due: '2026-12-09' },
       { period: '2026-12', closing: '2026-12-23', due: '2027-01-05' },
     ]);
@@ -298,5 +300,58 @@ describe('suggestedCategoryId (decisión 5)', () => {
     expect(suggestedCategoryId('FARMACIA', txs, [SALUD, SUELDO])).toBeNull();
     expect(suggestedCategoryId('SUELDO', txs, [SALUD, SUELDO])).toBeNull();
     expect(suggestedCategoryId('OTRA COSA', txs, [SALUD, SUELDO])).toBeNull();
+  });
+});
+
+describe('planStatementDates: el resumen anterior y el pago mínimo (R4b)', () => {
+  const statement = statementOf(DEFAULT_CONSUMOS);
+  // La tarjeta cierra ~31: el banco cerró octubre el 29 (el PDF lo dice en "Cierre anterior").
+  const CARD: Card = { ...VISA, closingDay: 31, dueDay: 10 };
+
+  it('corrige primero el resumen anterior, después el actual (con el mínimo) y el siguiente', () => {
+    const plan = planStatementDates(CARD, NOV, statement.dates, [], statement.minimumPayment);
+    expect(plan.applied).toStrictEqual([
+      { period: '2026-10', closing: '2026-10-29', due: '2026-11-10' },
+      { period: '2026-11', closing: '2026-11-27', due: '2026-12-09', minimumPaymentMinor: 12_345_00 },
+      { period: '2026-12', closing: '2026-12-23', due: '2027-01-05' },
+    ]);
+  });
+
+  it('las compras del 30 y 31 de octubre pasan al resumen de noviembre', () => {
+    const october = statementFor(CARD, parseLocalDate('2026-10-30'));
+    expect(october).toBe('2026-10');
+    const plan = planStatementDates(CARD, NOV, statement.dates, [], statement.minimumPayment);
+    expect(statementFor(plan.card, parseLocalDate('2026-10-30'))).toBe(NOV);
+    expect(statementFor(plan.card, parseLocalDate('2026-10-31'))).toBe(NOV);
+    expect(statementFor(plan.card, parseLocalDate('2026-10-29'))).toBe('2026-10');
+  });
+
+  it('al volver a abrir el PDF: solo falta el anterior, si antes no se corrigió', () => {
+    const before = planStatementDates(CARD, NOV, { ...statement.dates, previousClosing: null, previousDue: null }, [], null);
+    const again = planStatementDates(before.card, NOV, statement.dates, [], null);
+    expect(again.applied.map((item) => item.period)).toStrictEqual(['2026-10']);
+    const done = planStatementDates(again.card, NOV, statement.dates, [], null);
+    expect(done.applied).toStrictEqual([]);
+  });
+
+  it('un mínimo nuevo se vuelve a aplicar; el mismo, no', () => {
+    const first = planStatementDates(CARD, NOV, statement.dates, [], statement.minimumPayment);
+    expect(planStatementDates(first.card, NOV, statement.dates, [], statement.minimumPayment).applied).toStrictEqual([]);
+    const changed = planStatementDates(first.card, NOV, statement.dates, [], { ars: 1_00, usd: 2_00 });
+    expect(changed.applied).toStrictEqual([
+      { period: '2026-11', closing: '2026-11-27', due: '2026-12-09', minimumPaymentMinor: 1_00, minimumPaymentUsdMinor: 2_00 },
+    ]);
+  });
+
+  it('si el anterior tiene pagos, se saltea; si el actual tiene pagos, tampoco se guarda el mínimo', () => {
+    const paidOct = { id: 'p1', cardId: VISA.id, statement: '2026-10' } as unknown as CardPayment;
+    const plan = planStatementDates(CARD, NOV, statement.dates, [paidOct], statement.minimumPayment);
+    expect(plan.skipped).toContainEqual({ period: '2026-10', reason: 'statement-paid' });
+    expect(plan.applied.map((item) => item.period)).toStrictEqual(['2026-11', '2026-12']);
+
+    const paidNov = { id: 'p2', cardId: VISA.id, statement: NOV } as unknown as CardPayment;
+    const locked = planStatementDates(CARD, NOV, statement.dates, [paidNov], statement.minimumPayment);
+    expect(locked.applied.some((item) => item.minimumPaymentMinor !== undefined)).toBe(false);
+    expect(locked.skipped.map((item) => item.period)).toContain(NOV);
   });
 });

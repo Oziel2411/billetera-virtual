@@ -140,8 +140,16 @@ export interface StatementCardTotal {
   readonly usd: number;
 }
 
+/** El pago mínimo de la cabecera (R4b), en centavos. `null` en una moneda que no aparece. */
+export interface StatementMinimumPayment {
+  readonly ars: number | null;
+  readonly usd: number | null;
+}
+
 export interface GaliciaStatement {
   readonly dates: StatementHeaderDates;
+  /** "PAGO MINIMO" de la cabecera; `null` si no aparece (es opcional: no rechaza el PDF). */
+  readonly minimumPayment: StatementMinimumPayment | null;
   /** En el orden del PDF. */
   readonly lines: readonly StatementLine[];
   readonly charges: readonly StatementCharge[];
@@ -424,6 +432,69 @@ function headerDates(rows: readonly Row[]): StatementHeaderDates {
   };
 }
 
+// --- Pago mínimo (R4b) ----
+
+/** Hasta dónde debajo de "PAGO MINIMO" se buscan "En pesos" y "En dólares". */
+const MINIMUM_LABEL_GAP = 40;
+/** Hasta dónde debajo de "En pesos" está el monto. */
+const MINIMUM_AMOUNT_GAP = 30;
+/** Cuánto puede correrse a la izquierda o a la derecha un texto de su título. */
+const MINIMUM_X_SLACK = 40;
+
+interface Placed {
+  readonly page: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Dos palabras seguidas de una fila que forman `phrase` (normalizada), con la posición de la primera. */
+function findPhrase(rows: readonly Row[], phrase: string, accept: (at: Placed) => boolean): Placed | null {
+  for (const row of rows) {
+    for (const [index, token] of row.tokens.entries()) {
+      const next = row.tokens[index + 1];
+      if (next === undefined || normalizeText(`${token.text} ${next.text}`) !== phrase) continue;
+      const at = { page: row.page, x: token.x, y: row.y };
+      if (accept(at)) return at;
+    }
+  }
+  return null;
+}
+
+/** El primer monto debajo de un título, alineado a su izquierda (`$ 12.345,00`, `U$S 12,00`). */
+function amountBelow(rows: readonly Row[], label: Placed): number | null {
+  for (const row of rows) {
+    const dy = label.y - row.y;
+    if (row.page !== label.page || dy <= 0 || dy > MINIMUM_AMOUNT_GAP) continue;
+    for (const token of row.tokens) {
+      if (token.x < label.x - 5 || token.x > label.x + MINIMUM_X_SLACK) continue;
+      const value = parseStatementAmount(token.text.replace(/^(?:U\$S|US\$|\$)/, ''));
+      if (value !== null && value >= 0) return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * "PAGO MINIMO", con "En pesos" debajo y el monto debajo de eso; "En dólares", si está, a la misma
+ * altura que "En pesos" y a su derecha. Va por posición, como las fechas. Si falta, `null`: es opcional.
+ */
+function headerMinimum(rows: readonly Row[]): StatementMinimumPayment | null {
+  const anchor = findPhrase(rows, 'PAGO MINIMO', () => true);
+  if (anchor === null) return null;
+  const below = (at: Placed): boolean =>
+    at.page === anchor.page && anchor.y - at.y > 0 && anchor.y - at.y <= MINIMUM_LABEL_GAP;
+  const pesos = findPhrase(rows, 'EN PESOS', (at) => below(at) && Math.abs(at.x - anchor.x) <= MINIMUM_X_SLACK);
+  if (pesos === null) return null;
+  const dollars = findPhrase(
+    rows,
+    'EN DOLARES',
+    (at) => below(at) && Math.abs(at.y - pesos.y) <= 3 && at.x > pesos.x && at.x - anchor.x <= 3 * MINIMUM_X_SLACK,
+  );
+  const ars = amountBelow(rows, pesos);
+  const usd = dollars === null ? null : amountBelow(rows, dollars);
+  return ars === null && usd === null ? null : { ars, usd };
+}
+
 // --- Lectura ------------------------------------------------------------------------------------
 
 function chargeKindOf(text: string): StatementChargeKind {
@@ -536,6 +607,7 @@ export function parseGaliciaVisa(items: readonly PdfTextItem[]): GaliciaStatemen
     throw new StatementFormatError('not-galicia-visa');
   }
   const dates = headerDates(rows.slice(0, bodyStart));
+  const minimumPayment = headerMinimum(rows.slice(0, bodyStart));
 
   const info: StatementInfo[] = [];
   const cards: StatementCardTotal[] = [];
@@ -626,7 +698,7 @@ export function parseGaliciaVisa(items: readonly PdfTextItem[]): GaliciaStatemen
   }
   checkSums(all, total, 'total-mismatch', null);
 
-  return { dates, lines, charges, info, cards, total };
+  return { dates, minimumPayment, lines, charges, info, cards, total };
 }
 
 function readLine(

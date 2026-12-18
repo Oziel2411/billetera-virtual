@@ -1,13 +1,19 @@
 // Conciliar un resumen de tarjeta con lo ya cargado (docs/PLAN-R4.md §4). Puro.
-import { setStatementDates } from './card';
-import type { Card, StatementDates } from './card';
+import { MINIMUM_PAYMENT_KEYS, setStatementDates } from './card';
+import type { Card, StatementDates, StatementMinimum } from './card';
 import { chargesOf } from './charges';
 import type { Category } from './category';
 import { daysBetween, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import { ValidationError } from './errors';
 import { STATEMENT_PROVIDER } from './galicia-visa';
-import type { GaliciaStatement, StatementCharge, StatementHeaderDates, StatementLine } from './galicia-visa';
+import type {
+  GaliciaStatement,
+  StatementCharge,
+  StatementHeaderDates,
+  StatementLine,
+  StatementMinimumPayment,
+} from './galicia-visa';
 import { isLinked } from './import-row';
 import type { ImportRow } from './import-row';
 import { MAX_AMOUNT_MINOR } from './money';
@@ -52,28 +58,49 @@ export interface DatesPlan {
   readonly skipped: readonly { readonly period: YearMonth; readonly reason: SkippedDatesReason }[];
 }
 
+/** El pago mínimo del PDF como campos de la corrección (R4b). */
+function minimumFields(minimum: StatementMinimumPayment | null): StatementMinimum {
+  return {
+    ...(minimum?.ars == null ? {} : { minimumPaymentMinor: minimum.ars }),
+    ...(minimum?.usd == null ? {} : { minimumPaymentUsdMinor: minimum.usd }),
+  };
+}
+
+/** La corrección guardada ya tiene esas fechas y ese pago mínimo. */
+function alreadyThere(card: Card, item: StatementDates): boolean {
+  if (closingOf(card, item.period) !== item.closing || dueOf(card, item.period) !== item.due) return false;
+  const saved = card.overrides.find((override) => override.period === item.period);
+  return MINIMUM_PAYMENT_KEYS.every((key) => item[key] === undefined || saved?.[key] === item[key]);
+}
+
 /**
- * Las fechas del PDF como correcciones del resumen `period` y del siguiente (decisión 11). Una que
- * no se puede aplicar (el resumen tiene pagos, o rompe las reglas de F4) se saltea y se informa.
+ * Las fechas del PDF como correcciones del resumen anterior (`period` − 1, R4b), de `period` y del
+ * siguiente (decisión 11), en ese orden: así los cierres quedan crecientes. El pago mínimo va con
+ * `period`. Una que no se puede aplicar (el resumen tiene pagos, o rompe las reglas de F4) se saltea
+ * y se informa; con ella, también su pago mínimo.
  */
 export function planStatementDates(
   card: Card,
   period: YearMonth,
   dates: StatementHeaderDates,
   payments: Parameters<typeof setStatementDates>[4],
+  minimum: StatementMinimumPayment | null = null,
 ): DatesPlan {
   let current = card;
   const applied: StatementDates[] = [];
   const skipped: { period: YearMonth; reason: SkippedDatesReason }[] = [];
+  const previous = shiftMonth(period, -1);
   const next = shiftMonth(period, 1);
-  const wanted: { period: YearMonth; closing: LocalDate; due: LocalDate }[] = [
-    { period, closing: dates.closing, due: dates.due },
-  ];
+  const wanted: StatementDates[] = [];
+  if (previous !== null && dates.previousClosing !== null && dates.previousDue !== null) {
+    wanted.push({ period: previous, closing: dates.previousClosing, due: dates.previousDue });
+  }
+  wanted.push({ period, closing: dates.closing, due: dates.due, ...minimumFields(minimum) });
   if (next !== null) wanted.push({ period: next, closing: dates.nextClosing, due: dates.nextDue });
   for (const item of wanted) {
-    if (closingOf(current, item.period) === item.closing && dueOf(current, item.period) === item.due) continue;
+    if (alreadyThere(current, item)) continue;
     try {
-      current = setStatementDates(current, item.period, item.closing, item.due, payments);
+      current = setStatementDates(current, item.period, item.closing, item.due, payments, item);
       applied.push(item);
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;

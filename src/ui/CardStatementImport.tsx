@@ -30,7 +30,7 @@ import type {
 } from '../domain';
 import { cardStatementBatchErrorMessage, unmarkErrorMessage } from './error-messages';
 import { decisionLabel, plural } from './import-text';
-import { CHARGES_CATEGORY, installmentLabel, lineAmount, rateLabel } from './statement-text';
+import { CHARGES_CATEGORY, installmentLabel, lineAmount, minimumAmounts, minimumLabel, rateLabel } from './statement-text';
 
 /** Lo que el usuario eligió para una línea o un cargo, todavía sin guardar. `none` deshace una sugerencia. */
 type Choice =
@@ -100,8 +100,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   const datesPlan = useMemo(() => {
     if (card === null || period === null) return null;
     if (!applyDates) return { card, applied: [], skipped: [] };
-    return planStatementDates(card, period.period, statement.dates, snapshot.cardPayments);
-  }, [card, period, applyDates, statement.dates, snapshot.cardPayments]);
+    return planStatementDates(card, period.period, statement.dates, snapshot.cardPayments, statement.minimumPayment);
+  }, [card, period, applyDates, statement.dates, statement.minimumPayment, snapshot.cardPayments]);
 
   const classified = useMemo(
     () =>
@@ -279,6 +279,11 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
           Cierra el {formatDayLabel(statement.dates.closing)} · vence el {formatDayLabel(statement.dates.due)} ·{' '}
           {plural(consumos, 'consumo', 'consumos')}, {plural(statement.charges.length, 'cargo', 'cargos')}.
         </p>
+        {statement.minimumPayment !== null && (
+          <p className="hint">
+            Pago mínimo: {minimumAmounts(statement.minimumPayment.ars ?? undefined, statement.minimumPayment.usd ?? undefined)}.
+          </p>
+        )}
         <p className="hint">
           Tarjeta terminada en {statement.cards.map((item) => item.last4).join(', ')}. Total a pagar:{' '}
           {signedMoney(statement.total.ars, 'ARS')}
@@ -329,6 +334,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
             {datesPlan.applied.map((item) => (
               <li key={item.period}>
                 {formatMonthLabel(item.period)}: cierre {formatDayLabel(item.closing)}, vencimiento {formatDayLabel(item.due)}
+                {minimumLabel(item.minimumPaymentMinor, item.minimumPaymentUsdMinor)}
               </li>
             ))}
           </ul>
@@ -337,7 +343,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
           datesPlan.skipped.map((item) => (
             <p key={item.period} className="hint">
               Las fechas de {formatMonthLabel(item.period)} no se cambian:{' '}
-              {item.reason === 'statement-paid' ? 'ese resumen ya tiene pagos.' : 'no cumplen las reglas de la tarjeta.'}
+              {item.reason === 'statement-paid' ? 'ese resumen ya tiene pagos' : 'no cumplen las reglas de la tarjeta'}
+              {item.period === activePeriod && statement.minimumPayment !== null ? ', y el pago mínimo no se guarda.' : '.'}
             </p>
           ))}
         {!done && (
@@ -560,7 +567,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
       {!done && (
         <div className="import-save">
           <button type="button" disabled={busy || !canSave} onClick={save}>
-            {busy ? 'Guardando…' : `Guardar (${String(decisions.length)})`}
+            {busy ? 'Guardando…' : decisions.length === 0 && datesToApply.length > 0 ? 'Guardar las fechas' : `Guardar (${String(decisions.length)})`}
           </button>
         </div>
       )}

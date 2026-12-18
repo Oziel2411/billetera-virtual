@@ -2,6 +2,7 @@ import { rulesUse } from './recurring';
 import type { RecurringRule } from './recurring';
 import { addDays, compareDates, isLocalDate, isYearMonth, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
+import { MAX_AMOUNT_MINOR } from './money';
 import { ValidationError } from './errors';
 import type { CardPayment } from './payment';
 import { closingOf, dueOf, isStatementLocked, statementFor } from './statement';
@@ -21,6 +22,24 @@ export interface StatementDates {
   readonly period: YearMonth;
   readonly closing: LocalDate;
   readonly due: LocalDate;
+  /** Pago mínimo en pesos, en centavos, leído del resumen en PDF (R4b). Desde `dataVersion` 9. */
+  readonly minimumPaymentMinor?: number;
+  /** Pago mínimo en dólares, en centavos, si el resumen lo trae (R4b). Desde `dataVersion` 9. */
+  readonly minimumPaymentUsdMinor?: number;
+}
+
+/** El pago mínimo de un resumen (R4b): en pesos y, si hay, en dólares. */
+export interface StatementMinimum {
+  readonly minimumPaymentMinor?: number;
+  readonly minimumPaymentUsdMinor?: number;
+}
+
+/** Las claves del pago mínimo: una app anterior a la `dataVersion` 9 no las conoce. */
+export const MINIMUM_PAYMENT_KEYS = ['minimumPaymentMinor', 'minimumPaymentUsdMinor'] as const;
+
+/** Algún resumen corregido guarda un pago mínimo. */
+export function hasMinimumPayment(card: Card): boolean {
+  return card.overrides.some((item) => MINIMUM_PAYMENT_KEYS.some((key) => Object.hasOwn(item, key)));
 }
 
 export interface Card {
@@ -59,12 +78,16 @@ function parseStatementDates(value: unknown): StatementDates {
   if (!isRecord(value)) throw new InvalidEntityError('card.overrides', 'root');
   const period = readString(value, 'card.overrides', 'period');
   if (!isYearMonth(period)) throw new InvalidEntityError('card.overrides', 'period');
-  return {
+  const result: StatementDates = {
     ...value,
     period,
     closing: readDate(value, 'card.overrides', 'closing'),
     due: readDate(value, 'card.overrides', 'due'),
   };
+  for (const key of MINIMUM_PAYMENT_KEYS) {
+    if (Object.hasOwn(value, key)) readSafeInt(value, 'card.overrides', key, { min: 0, max: MAX_AMOUNT_MINOR });
+  }
+  return result;
 }
 
 /** Valida la forma de un registro guardado. Preserva las claves desconocidas. */
@@ -174,8 +197,15 @@ export function setStatementDates(
   rawClosing: string,
   rawDue: string,
   payments: readonly CardPayment[],
+  minimum?: StatementMinimum,
 ): Card {
   if (!isLocalDate(rawClosing) || !isLocalDate(rawDue)) throw new ValidationError('invalid-date');
+  for (const key of MINIMUM_PAYMENT_KEYS) {
+    const value = minimum?.[key];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0 || value > MAX_AMOUNT_MINOR)) {
+      throw new ValidationError('invalid-amount');
+    }
+  }
   if (shiftMonth(period, 0) === null) throw new ValidationError('invalid-statement-dates');
   assertDatesNotPaid(card, period, payments);
   const closing = rawClosing;
@@ -198,7 +228,14 @@ export function setStatementDates(
     ...card,
     overrides: sortedOverrides([
       ...card.overrides.filter((item) => item.period !== period),
-      { ...card.overrides.find((item) => item.period === period), period, closing, due },
+      {
+        ...card.overrides.find((item) => item.period === period),
+        period,
+        closing,
+        due,
+        ...(minimum?.minimumPaymentMinor === undefined ? {} : { minimumPaymentMinor: minimum.minimumPaymentMinor }),
+        ...(minimum?.minimumPaymentUsdMinor === undefined ? {} : { minimumPaymentUsdMinor: minimum.minimumPaymentUsdMinor }),
+      },
     ]),
   };
   assertIncreasingClosings(next);

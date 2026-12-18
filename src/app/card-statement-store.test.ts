@@ -13,6 +13,7 @@ import {
   parseGaliciaVisa,
   planStatementDates,
   readString,
+  statementFor,
   statementPeriodOf,
 } from '../domain';
 import type { Card, GaliciaStatement, StatementLine, YearMonth } from '../domain';
@@ -21,7 +22,7 @@ import type { FixtureConsumo } from '../domain/galicia-visa.fixture';
 import { DexieAdapter, EncryptedRepo } from '../storage';
 import type { StorageAdapter } from '../storage';
 import { CardStatementBatchError, CorruptDataError } from './errors';
-import { VaultStore } from './vault-store';
+import { DATA_VERSION, VaultStore } from './vault-store';
 import type { CardStatementBatchInput, CardStatementDecision, VaultSnapshot } from './vault-store';
 
 let key: CryptoKey;
@@ -97,7 +98,7 @@ function line(statement: GaliciaStatement, index: number): StatementLine {
 
 function inputFor(card: Card, store: VaultStore, statement: GaliciaStatement, decisions: CardStatementDecision[]): CardStatementBatchInput {
   const s = store.getSnapshot();
-  const dates = planStatementDates(card, NOV, statement.dates, s.cardPayments);
+  const dates = planStatementDates(card, NOV, statement.dates, s.cardPayments, statement.minimumPayment);
   return { cardId: card.id, period: NOV, dates: dates.applied, decisions };
 }
 
@@ -121,7 +122,8 @@ describe('importCardStatement', () => {
     const s = store.getSnapshot();
     const saved = s.cards.find((item) => item.id === card.id);
     expect(saved?.overrides).toStrictEqual([
-      { period: '2026-11', closing: '2026-11-27', due: '2026-12-09' },
+      { period: '2026-10', closing: '2026-10-29', due: '2026-11-10' },
+      { period: '2026-11', closing: '2026-11-27', due: '2026-12-09', minimumPaymentMinor: 1_234_500 },
       { period: '2026-12', closing: '2026-12-23', due: '2027-01-05' },
     ]);
     const notes = s.transactions.map((tx) => [tx.note, tx.currency, tx.amountMinor, tx.source.kind === 'card' ? tx.source.installments : 0, tx.date]);
@@ -130,7 +132,7 @@ describe('importCardStatement', () => {
       ['SUPERMERCADO EJEMPLO', 'ARS', 33_333_33, 1, '2026-11-03'],
       ['ANTHROPIC* CLAUD in1UXlkqBUSD 20,00', 'USD', 20_00, 1, '2026-11-05'],
       ['FARMACIA INVENTADA', 'ARS', 30_000_00, 6, '2026-11-12'],
-      ['INTERESES FINANCIACION', 'ARS', 1_526_32, 1, '2026-11-27'],
+      ['INTERESES FINANCIACION', 'ARS', 1_111_11, 1, '2026-11-27'],
     ]);
     expect(s.importRows.every((mark) => mark.provider === 'galicia-visa')).toBe(true);
     expect(s.importRows.map((mark) => mark.decision).sort()).toStrictEqual(
@@ -310,7 +312,7 @@ describe('dataVersion 8', () => {
     await expect(new VaultStore(reopen(name), key).load()).rejects.toBeInstanceOf(CorruptDataError);
   });
 
-  it('una bóveda v7 con marcas de Mercado Pago carga y migra a la 8', async () => {
+  it('una bóveda v7 con marcas de Mercado Pago carga y migra a la versión actual', async () => {
     const { adapter, name } = freshDb();
     await new VaultStore(adapter, key).load();
     await anyRepo(adapter, 'importRows').put({ id: '99999999-0000-4000-8000-0000000000aa', provider: 'mercadopago', key: '9|SETTLEMENT|x|1.00', decision: 'ignored' });
@@ -319,7 +321,69 @@ describe('dataVersion 8', () => {
     await store.load();
     expect(store.getSnapshot().importRows).toHaveLength(1);
     const settings = await anyRepo(adapter, 'settings').get(SETTINGS_ID);
-    expect(settings?.['dataVersion']).toBe(8);
+    expect(settings?.['dataVersion']).toBe(DATA_VERSION);
     expect(settings?.['futuro']).toBe(true);
+  });
+});
+
+describe('R4b: el resumen anterior y el pago mínimo', () => {
+  it('reabrir el mismo PDF corrige el cierre anterior: las compras del 30 y 31 de octubre pasan a noviembre, sin duplicar nada', async () => {
+    const { adapter, name } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    // La tarjeta cierra ~31: el banco cerró octubre el 29.
+    const card = await store.createCard({ name: 'Visa', closingDay: 31, dueDay: 10 });
+    const statement = statementOf([
+      { date: '30-10-26', reference: 'COMPRA DEL 30', voucher: '1', ars: 10_000_00 },
+      { date: '31-10-26', reference: 'COMPRA DEL 31', voucher: '2', ars: 20_000_00 },
+    ]);
+    // Como lo importó R4: solo el resumen actual y el siguiente.
+    const oldPlan = planStatementDates(card, NOV, { ...statement.dates, previousClosing: null, previousDue: null }, []);
+    await store.importCardStatement({
+      cardId: card.id,
+      period: NOV,
+      dates: oldPlan.applied,
+      decisions: statement.lines.map((item) => ({ kind: 'create', line: item, categoryId: groceriesId })),
+    });
+    const periodsOf = (s: VaultSnapshot): (YearMonth | null)[] => {
+      const saved = must(s.cards.find((item) => item.id === card.id));
+      return s.transactions.map((tx) => statementFor(saved, tx.date));
+    };
+    expect(periodsOf(store.getSnapshot())).toStrictEqual(['2026-10', '2026-10']);
+
+    // Se vuelve a abrir el PDF: solo faltan las fechas de octubre (y el mínimo de noviembre).
+    const s = store.getSnapshot();
+    const saved = must(s.cards.find((item) => item.id === card.id));
+    const plan = planStatementDates(saved, NOV, statement.dates, s.cardPayments, statement.minimumPayment);
+    expect(plan.applied.map((item) => item.period)).toStrictEqual(['2026-10', '2026-11']);
+    const classified = classifyStatement(statement, plan.card, NOV, s.transactions, s.importRows);
+    expect(classified.pending).toHaveLength(0);
+    const result = await store.importCardStatement({ cardId: card.id, period: NOV, dates: plan.applied, decisions: [] });
+    expect(result).toStrictEqual({ rows: 0, created: 0 });
+    expect(store.getSnapshot().transactions).toHaveLength(2);
+    expect(periodsOf(store.getSnapshot())).toStrictEqual([NOV, NOV]);
+    const november = must(must(store.getSnapshot().cards.find((item) => item.id === card.id)).overrides.find((o) => o.period === NOV));
+    expect(november.minimumPaymentMinor).toBe(12_345_00);
+    await expectRoundTrip(store, name);
+  });
+
+  it('invariante: un pago mínimo guardado con dataVersion 8 → CorruptDataError', async () => {
+    const { store, adapter, name, card } = await openStore();
+    const statement = statementOf();
+    const plan = planStatementDates(card, NOV, statement.dates, [], statement.minimumPayment);
+    await store.importCardStatement({ cardId: card.id, period: NOV, dates: plan.applied, decisions: [] });
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 8 });
+    await expect(new VaultStore(reopen(name), key).load()).rejects.toBeInstanceOf(CorruptDataError);
+  });
+
+  it('una bóveda v8 con correcciones sin mínimo carga y migra a la 9', async () => {
+    const { store, adapter, name, card } = await openStore();
+    const statement = statementOf();
+    const plan = planStatementDates(card, NOV, statement.dates, [], null);
+    await store.importCardStatement({ cardId: card.id, period: NOV, dates: plan.applied, decisions: [] });
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 8 });
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect((await anyRepo(adapter, 'settings').get(SETTINGS_ID))?.['dataVersion']).toBe(9);
   });
 });

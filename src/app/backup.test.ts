@@ -670,9 +670,42 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().importRows).toStrictEqual([galiciaMark]);
   });
 
-  it('v9 → UnsupportedDataVersionError', async () => {
+  const cardWithMinimum = {
+    ...card,
+    overrides: [{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04', minimumPaymentMinor: 1_234_500 }],
+  };
+
+  it('un payload v8 con un pago mínimo → CorruptBackupError (empieza en la v9)', async () => {
     const text = await sealHand(
-      handPayload(9, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+      handPayload(8, { cards: [cardWithMinimum], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+    );
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v9 armado a mano, con un pago mínimo → se restaura igual', async () => {
+    const staged = await stageBackupWithKey(
+      await sealHand(
+        handPayload(9, { cards: [cardWithMinimum], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+      ),
+      key,
+    );
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().cards).toStrictEqual([cardWithMinimum]);
+  });
+
+  it('un pago mínimo negativo o con decimales → CorruptBackupError', async () => {
+    for (const bad of [-1, 1.5]) {
+      const broken = { ...card, overrides: [{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04', minimumPaymentMinor: bad }] };
+      const text = await sealHand(
+        handPayload(9, { cards: [broken], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+      );
+      await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+    }
+  });
+
+  it('v10 → UnsupportedDataVersionError', async () => {
+    const text = await sealHand(
+      handPayload(10, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
     );
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
@@ -1040,7 +1073,41 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().importRows).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(8);
+      expect(DATA_VERSION).toBe(9);
+    });
+  }
+
+  for (const format of [1, 2] as const) {
+    it(`formato ${String(format)} con un payload v8 (sin pagos mínimos, R4b) se restaura y migra a la 9`, async () => {
+      const payload = {
+        kind: 'billetera-backup-payload',
+        dataVersion: 8,
+        exportedOn: '2026-12-02',
+        collections: {
+          settings: [{ id: SETTINGS_ID, dataVersion: 8 }],
+          accounts: DEFAULT_ACCOUNTS,
+          categories: DEFAULT_CATEGORIES,
+          cards: [{ id: '55555555-5555-4555-8555-555555555555', name: 'Tarjeta vieja', closingDay: 28, dueDay: 8, archived: false, overrides: [{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04' }] }],
+          transactions: [],
+          cardPayments: [],
+          importRows: [],
+          recurringRules: [],
+          goals: [],
+        },
+        pad: '',
+      };
+      const sealed = await sealHand(payload);
+      const text = format === 1 ? await asFormat1(sealed) : sealed;
+      const staged = await stageBackup(new File([text], 'b.json'), PASSPHRASE);
+      expect(staged.summary.dataVersion).toBe(8);
+      const { adapter, name } = freshDb();
+      await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+      const dek = await unlockVault(reopen(name), PASSPHRASE);
+      const reopened = new VaultStore(reopen(name), dek);
+      await reopened.load();
+      expect(reopened.getSnapshot().cards[0]?.overrides).toStrictEqual([{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04' }]);
+      expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+      expect(DATA_VERSION).toBe(9);
     });
   }
 

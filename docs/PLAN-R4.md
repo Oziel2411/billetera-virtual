@@ -495,7 +495,7 @@ A y B no comparten archivos: pueden ir en dos sesiones a la vez. C y D, en orden
 ## 13. Implementación (17/12): respuestas y desvíos
 
 ### Lo que se supo del resumen real (solo el formato)
-- **V3:** el signo va adelante (`-628.867,46`). En el CONSOLIDADO, la transferencia lleva `-20,00` en DÓLARES. En ese resumen no hay devoluciones.
+- **V3:** el signo va adelante (`-123.456,78`). En el CONSOLIDADO, la transferencia lleva `-20,00` en DÓLARES. En ese resumen no hay devoluciones.
 - **V4:** un solo bloque "TARJETA NNNN Total Consumos", sin adicionales.
 - **V5:** el texto se puede extraer.
 - **V8:** la cabecera tiene **seis** fechas, cada una con su etiqueta debajo: "Cierre anterior", "Vencimiento anterior", "Cierre actual", "Vencimiento actual", "Próximo cierre" y "Próximo vencimiento". Van como `dd-Mmm-aa`, con el mes en español (`04-Dic-26`). En el detalle, `dd-mm-aa`.
@@ -549,3 +549,43 @@ A y B no comparten archivos: pueden ir en dos sesiones a la vez. C y D, en orden
 - **Safari en el iPhone,** y con el resumen real: es el paso 1 de la checklist (§9).
 - **Que GitHub Pages sirva `.mjs` como JavaScript:** se ve después de publicar.
 - **Sin conexión:** no lo probé con la red cortada. Solo verifiqué que el worker está en el precache.
+
+---
+
+## 14. R4b (18/12): el cierre anterior y el pago mínimo
+
+### Qué pasó
+Con su resumen real, en el iPhone, el usuario vio en Tarjetas que el total de noviembre era menor que lo que cobra el banco. La diferencia tiene tres partes:
+- **Un error:** tres compras del 30 y el 31 de octubre que quedaron en el resumen de octubre. El banco cerró octubre el 29, pero R4 corregía solo el resumen del PDF y el siguiente. Con el día habitual de la tarjeta (~31), esas compras caían en octubre.
+- **Los cargos,** que el usuario no categorizó. Está bien.
+- **La transferencia de deuda,** que no se importa a propósito. Está bien.
+
+El usuario pidió además que la app reconozca el pago mínimo que informa el resumen.
+
+### Cambios
+1. **El resumen anterior también se corrige.** `planStatementDates` aplica, en este orden:
+   - el resumen anterior (`period` − 1), con "Cierre anterior" y "Vencimiento anterior", si el PDF los trae;
+   - el resumen del PDF, con su pago mínimo;
+   - el siguiente.
+
+   El orden mantiene los cierres crecientes. Un resumen con pagos se saltea (`statement-paid`) y se informa, como antes.
+   - **Al volver a abrir el mismo PDF,** solo quedan las fechas que faltan. Las líneas ya importadas no se repiten, y el botón dice "Guardar las fechas".
+   - **Con el resumen real:** las tres compras pasan de octubre a noviembre. Lo verifiqué con un test temporal que no se commiteó.
+2. **El pago mínimo:**
+   - **Lectura:** se lee "PAGO MINIMO" de la cabecera por posición: "En pesos" debajo y el monto debajo de eso. "En dólares" va a la misma altura que "En pesos", a la derecha. Si no está, es `null` y el PDF no se rechaza.
+   - **Guardado:** va en la corrección del resumen del PDF, como `minimumPaymentMinor` y, si hay, `minimumPaymentUsdMinor`, en centavos, enteros y ≥ 0. Si las fechas de ese resumen no se pueden corregir (tiene pagos), el mínimo tampoco se guarda, y se avisa.
+   - **Dónde se ve:** en Tarjetas, en el bloque del resumen ("Pago mínimo: $ 12.345,00"), y en Importar, junto a las fechas.
+3. **`DATA_VERSION` 9:**
+   - una app v8 conservaría el campo sin entenderlo;
+   - no hay colección nueva;
+   - invariante en `load()`: si `dataVersion < 9` y hay un pago mínimo, `CorruptDataError('cards')`;
+   - tests de backup: un payload v8 en los formatos 1 y 2 se restaura y migra; un v8 con mínimo se rechaza; un v9 con mínimo se restaura igual; un mínimo negativo o con decimales se rechaza.
+
+### Con el resumen real (test temporal, borrado antes de commitear)
+- 27 consumos, 4 en cuotas, 1 en dólares y 3 cargos.
+- Las seis fechas y el pago mínimo.
+- Las tres compras del 30 y el 31 de octubre: antes caían en octubre, ahora en noviembre.
+
+### Sin verificar
+- **En el iPhone,** con la bóveda real: que, al volver a abrir el PDF y tocar "Guardar las fechas", el total de noviembre sume las tres compras de fin de octubre.
+- **Si el usuario ya cargó en la app un pago del resumen de octubre,** la corrección de octubre se saltea (`statement-paid`) y esas compras siguen en octubre. En ese caso hay que borrar ese pago, corregir y volver a cargarlo.

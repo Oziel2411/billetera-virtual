@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatMoney, parseGaliciaVisa } from '../domain';
 import { statementItems } from '../domain/galicia-visa.fixture';
-import { installmentLabel, lineAmount, rateLabel } from './statement-text';
+import { installmentLabel, lineAmount, minimumAmounts, minimumLabel, rateLabel } from './statement-text';
 
 /** El valor, o falla el test si falta. */
 function must<T>(value: T | undefined): T {
@@ -33,5 +33,14 @@ describe('textos del resumen', () => {
   it('la cotización', () => {
     expect(rateLabel(1_570_000)).toBe('$ 1.570,000');
     expect(rateLabel(1_234_567)).toBe('$ 1.234,567');
+  });
+
+  it('el pago mínimo', () => {
+    const ars = formatMoney({ amountMinor: 12_345_00, currency: 'ARS' });
+    const usd = formatMoney({ amountMinor: 12_34, currency: 'USD' });
+    expect(minimumAmounts(12_345_00, undefined)).toBe(ars);
+    expect(minimumAmounts(12_345_00, 12_34)).toBe(`${ars} y ${usd}`);
+    expect(minimumLabel(undefined, undefined)).toBe('');
+    expect(minimumLabel(12_345_00, undefined)).toBe(`, pago mínimo ${ars}`);
   });
 });
