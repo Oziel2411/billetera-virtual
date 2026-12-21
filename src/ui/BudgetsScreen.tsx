@@ -54,6 +54,11 @@ function Bar({ percent, level }: { readonly percent: number; readonly level: Bud
   );
 }
 
+/** "Diciembre". */
+function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** Lee un monto del formulario; `null` y el error si no es válido. */
 function readAmount(text: string, setError: (message: string) => void): number | null {
   try {
@@ -169,7 +174,7 @@ export function BudgetsScreen({ snapshot, store, onBack }: BudgetsScreenProps) {
           </button>
         </div>
       )}
-      {month === currentMonth && <p className="hint">{monthName(month)} va hasta hoy.</p>}
+      {month === currentMonth && <p className="hint">{capitalized(monthName(month))} va hasta hoy.</p>}
       <p className="hint">Cuenta como el Resumen: las compras con tarjeta, en el mes de su resumen.</p>
       {!editable && <p className="hint">Es un mes pasado: se ve con los topes que tenía.</p>}
 
@@ -384,7 +389,7 @@ function AmountForm({ budget, name, store, currentMonth, onDone, onCancel }: Amo
     setBusy(true);
     try {
       await store.setBudgetAmount(budget.id, amountMinor, new Date());
-      onDone(`Tope de ${name}: ${budgetMoney(amountMinor, budget.currency)} desde ${formatMonthLabel(currentMonth)}`);
+      onDone(`${name}: tope de ${budgetMoney(amountMinor, budget.currency)} desde ${formatMonthLabel(currentMonth)}`);
     } catch (e) {
       setError(budgetErrorMessage(e));
     } finally {
@@ -476,7 +481,7 @@ function NewBudgetForm({ snapshot, store, currentMonth, onDone, onCancel }: NewB
     setBusy(true);
     try {
       const saved = await store.createBudget({ scope, currency, amountMinor }, new Date());
-      onDone(`Tope de ${scopeName(saved, snapshot.categories)}: ${budgetMoney(amountMinor, currency)} por mes`);
+      onDone(`${scopeName(saved, snapshot.categories)}: tope de ${budgetMoney(amountMinor, currency)} por mes`);
     } catch (e) {
       setError(budgetErrorMessage(e));
     } finally {

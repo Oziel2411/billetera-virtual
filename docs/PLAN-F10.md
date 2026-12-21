@@ -18,12 +18,12 @@
 >
 > Estado al 21/12/2026:
 > - **Base:** `main` en `55e166f` (F0 a F9, R1 a R4 y la pantalla nueva de Tarjetas), con `DATA_VERSION` 9.
-> - **Decisiones:** las 14, **para aprobar** (§0).
-> - **Sin implementar.**
+> - **Decisiones:** las 14, **aprobadas por el usuario** el 21/12, tal como están (§0).
+> - **Implementado** el 21/12 en la rama `claude/f10-presupuestos-6b1b1f`. Los desvíos están en el §11.
 
 ---
 
-## 0. Decisiones (para aprobar)
+## 0. Decisiones (aprobadas el 21/12)
 
 Cada una trae una propuesta, alternativas y el porqué. Lo que se ve está pensado para el iPhone, a 375px (y sin desborde a 320px).
 
@@ -398,3 +398,52 @@ Con **una bóveda propia de prueba**, en dev con `VITE_ALLOW_BROWSER=true`, en u
 | **C. Pantalla y avisos** | `BudgetsScreen.tsx`, `budget-text.ts`, `HomeScreen.tsx`, `QuickEntry.tsx`, `error-messages.ts` y `styles.css` | B, con las firmas del §3 fijas |
 
 B y C no comparten archivos: después de A pueden ir en dos sesiones a la vez, cada una en su rama. C usa los métodos del store con las firmas del §3 y se integra al final. Como F10 es chica (unas 1.000 líneas con tests), también la puede hacer entera una sola sesión, en orden A → B → C. Lo decide la sesión líder.
+
+---
+
+## 11. Implementación (21/12): desvíos y verificación
+
+### Desvíos
+1. **Funciones puras de más en `budget.ts`:**
+   - `budgetLevel` y `budgetPercent`: los niveles y el %;
+   - `flowMonthOf`: el mes en que cuenta un movimiento;
+   - `categoryLimitsSum`: la suma de los topes por categoría, para el aviso de D3.
+2. **El aviso de arriba de Cargar** es un componente propio, `src/ui/BudgetBanner.tsx`. Dice "Presupuestos de diciembre: 1 llegó al tope y 2 están cerca", y no "1 pasado", porque llegar justo al tope también cuenta.
+3. **"Ojo:"** va solo en la primera línea del aviso después de guardar, aunque el total también cruce un umbral.
+4. **Colores:** la barra en "bien" usa el verde de los ingresos; en "cerca", el ámbar de los avisos (`--warning`); y en "llegaste", el rojo de los errores (`--error`). El ícono es un triángulo nuevo, `triangle-alert`, en `icons.tsx`.
+5. **`.home-extras` pasa a `flex-wrap`:** a 375px y a 320px, Recurrentes y Objetivos quedan en una fila, y Presupuestos abajo, a lo ancho.
+6. **Cambiar el tope desde un mes futuro** también vale desde el mes actual, y el formulario lo dice: "Vale desde diciembre 2026".
+7. **`budgetErrorMessage`** en `error-messages.ts`, con "Ese presupuesto ya no existe." para `not-found`.
+8. **Tests:** 813 en 51 archivos, en verde. Los nuevos:
+   - `src/domain/budget.test.ts`, `src/app/budgets-store.test.ts` y `src/ui/budget-text.test.ts`;
+   - los mensajes en `error-messages.test.ts`;
+   - en `backup.test.ts`: v9 en los formatos 1 y 2, v9 con presupuestos, v10 sin `budgets`, v10 con uno, v11, y la ida y vuelta con dos montos;
+   - en `read-only.test.ts`: un backup v9 abierto en consulta.
+9. **`pdf-text.test.ts` necesita `node_modules` en el worktree.** Sin eso falla, porque el worker de pdf.js se busca en otra carpeta. Con `npm ci` en el worktree pasa. No es de F10.
+
+### Verificado en el navegador
+En dev, en el puerto 5191, con una bóveda de prueba nueva y datos inventados, a 375×812 y a 320×700:
+- **crear topes:** Supermercado y el total en pesos, y Suscripciones en dólares. Aparece el aviso "los topes por categoría suman más que el total";
+- **un gasto de $ 85.000 en efectivo:**
+  - dice "Ojo: Supermercado … (85 %) en diciembre 2026", y el total queda al 170 %;
+  - arriba de Cargar aparece el aviso con **Ver**, que abre la pantalla;
+- **una compra de $ 30.000 en 3 cuotas** con la tarjeta "Visa Ejemplo" (cierre el 26):
+  - cuenta $ 10.000 en diciembre, con "Incluye $ 10.000,00 de cuotas";
+  - enero arranca con esos $ 10.000;
+- **cambiar y quitar:** cambiar un tope, y quitar otro en dos pasos;
+- **un mes pasado:** noviembre dice "Sin topes" y es de solo lectura;
+- **el Resumen** de diciembre, en Flujo, da los mismos $ 95.000 en Supermercado y en Gastos;
+- **bloquear y desbloquear:** todo queda igual;
+- **sin problemas de pantalla:** sin desborde horizontal, con botones de al menos 44px y sin errores en la consola.
+
+### Sin verificar
+- **En el navegador**, sin probar a mano:
+  - una compra después del cierre: el reloj del navegador está en hoy, 21/12, antes del cierre;
+  - un gasto en dólares en una categoría con tope en pesos;
+  - el "No disponible" por desborde.
+
+  Los cubren `budget.test.ts` y `budget-text.test.ts`.
+- **Exportar y restaurar** un backup con presupuestos: lo cubre `backup.test.ts`.
+- **El modo consulta** en el navegador: lo cubre `read-only.test.ts`.
+- **Todo en el iPhone.**
+- **Bóveda de prueba:** quedó una, con datos inventados, en el IndexedDB del panel del navegador (origen localhost:5191).
