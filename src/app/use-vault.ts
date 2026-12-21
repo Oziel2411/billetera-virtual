@@ -12,6 +12,7 @@ export const EMPTY_SNAPSHOT: VaultSnapshot = {
   importRows: [],
   recurringRules: [],
   goals: [],
+  budgets: [],
   lastBackupOn: null,
 };
 const getEmpty = (): VaultSnapshot => EMPTY_SNAPSHOT;

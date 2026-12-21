@@ -179,3 +179,17 @@ export {
   takenTransactionIds,
 } from './card-reconcile';
 export type { ClassifiedStatement, DatesPlan, NewPurchase, SkippedDatesReason, StatementPending, StatementPeriod } from './card-reconcile';
+export {
+  MAX_BUDGET_LIMITS,
+  budgetAlert,
+  budgetLevel,
+  budgetLines,
+  budgetPercent,
+  categoryLimitsSum,
+  createBudget,
+  flowMonthOf,
+  limitFor,
+  parseBudget,
+  setBudgetAmount,
+} from './budget';
+export type { Budget, BudgetAlert, BudgetInput, BudgetLevel, BudgetLimit, BudgetLine, BudgetScope } from './budget';

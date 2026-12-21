@@ -105,6 +105,8 @@ function collectionOf(data: VaultExport, name: BackupCollection): readonly unkno
       return data.recurringRules;
     case 'goals':
       return data.goals;
+    case 'budgets':
+      return data.budgets;
     default: {
       const _exhaustive: never = name;
       return _exhaustive;

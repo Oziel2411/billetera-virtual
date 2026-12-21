@@ -73,6 +73,9 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
     'No alcanza: lo ahorrado no puede quedar por debajo de cero, ni un retiro tener fecha anterior a los aportes que lo cubren.',
   'goal-full': 'Este objetivo llegó al máximo de 1.000 movimientos.',
   'archived-goal': 'Ese objetivo está terminado: reactivalo para aportar o retirar.',
+  'invalid-budget': 'Elegí una categoría de gasto.',
+  'duplicate-budget': 'Esa categoría ya tiene tope en esa moneda.',
+  'budget-full': 'Ese presupuesto ya no admite más cambios de monto.',
 };
 
 /** Errores de datos y de dominio/parsers: ninguno cae en el mensaje genérico. */
@@ -311,6 +314,9 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
     case 'goal-overdrawn':
     case 'goal-full':
     case 'archived-goal':
+    case 'invalid-budget':
+    case 'duplicate-budget':
+    case 'budget-full':
       return OTHER_MESSAGES[action];
     default: {
       const _exhaustive: never = code;
@@ -452,4 +458,13 @@ export function cardStatementBatchErrorMessage(error: unknown): string {
   }
   if (error instanceof ValidationError) return `${VALIDATION_MESSAGES[error.code]} No se guardó nada.`;
   return 'No se pudo guardar. No se guardó nada: probá de nuevo.';
+}
+
+/** Errores del store al crear, cambiar o quitar un presupuesto (F10). Nunca incluye `error.message`. */
+export function budgetErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    if (error.code === 'not-found') return 'Ese presupuesto ya no existe.';
+    return VALIDATION_MESSAGES[error.code];
+  }
+  return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
 }

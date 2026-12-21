@@ -1,3 +1,4 @@
+import type { Budget } from './budget';
 import { rulesUse } from './recurring';
 import type { RecurringRule } from './recurring';
 import { ValidationError } from './errors';
@@ -83,12 +84,16 @@ export function archiveCategory(category: Category): Category {
   return { ...category, archived: true };
 }
 
-/** Una categoría referenciada por movimientos o por reglas recurrentes no se borra: se archiva. */
+/** Una categoría referenciada por movimientos, reglas recurrentes o presupuestos (F10) no se borra: se archiva. */
 export function assertCanDeleteCategory(
   id: string,
   transactions: readonly Transaction[],
   rules: readonly RecurringRule[] = [],
+  budgets: readonly Budget[] = [],
 ): void {
   if (transactions.some((tx) => tx.categoryId === id)) throw new ValidationError('in-use');
   if (rulesUse(rules, (t) => t.categoryId === id)) throw new ValidationError('in-use');
+  if (budgets.some((budget) => budget.scope.kind === 'category' && budget.scope.categoryId === id)) {
+    throw new ValidationError('in-use');
+  }
 }

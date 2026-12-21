@@ -27,6 +27,7 @@ import {
   backupErrorMessage,
   cardErrorMessage,
   draftErrorMessage,
+  budgetErrorMessage,
   goalErrorMessage,
   recurringErrorMessage,
   exportErrorMessage,
@@ -312,5 +313,16 @@ describe('F6: objetivos', () => {
     expect(goalErrorMessage(new ValidationError('archived-goal'))).toContain('reactivalo');
     expect(goalErrorMessage(new ValidationError('not-found'))).toBe('Ese objetivo o movimiento ya no existe.');
     expect(goalErrorMessage(new Error('Viaje 700000'))).toBe('No se pudo guardar. Probá de nuevo.');
+  });
+});
+
+describe('F10: presupuestos', () => {
+  it('cada error de un presupuesto tiene su mensaje, sin datos', () => {
+    expect(budgetErrorMessage(new ValidationError('invalid-budget'))).toBe('Elegí una categoría de gasto.');
+    expect(budgetErrorMessage(new ValidationError('duplicate-budget'))).toBe('Esa categoría ya tiene tope en esa moneda.');
+    expect(budgetErrorMessage(new ValidationError('budget-full'))).toContain('más cambios de monto');
+    expect(budgetErrorMessage(new ValidationError('archived-category'))).toBe('Esa categoría está archivada.');
+    expect(budgetErrorMessage(new ValidationError('not-found'))).toBe('Ese presupuesto ya no existe.');
+    expect(budgetErrorMessage(new Error('Supermercado 400000'))).toBe('No se pudo guardar. Probá de nuevo.');
   });
 });

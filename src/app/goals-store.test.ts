@@ -183,7 +183,7 @@ describe('VaultStore: objetivos (F6)', () => {
     expect(store.getSnapshot().goals).toStrictEqual([]);
     const after = await readSettings(adapter);
     expect(after['dataVersion']).toBe(DATA_VERSION);
-    expect(DATA_VERSION).toBe(9);
+    expect(DATA_VERSION).toBe(10);
     expect(after['futuro']).toStrictEqual({ x: 1 });
   });
 

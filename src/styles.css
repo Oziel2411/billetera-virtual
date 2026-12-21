@@ -1812,6 +1812,141 @@ select optgroup {
   }
 }
 
+/* F10: presupuestos (docs/PLAN-F10.md) */
+.home-extras {
+  flex-wrap: wrap;
+}
+
+.home-extras > button {
+  flex-basis: 7rem;
+}
+
+.budget-new {
+  width: 100%;
+  margin-top: 1rem;
+}
+
+.budget-card,
+.budget-form {
+  margin-top: 1rem;
+}
+
+.budget-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.budget-name {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.budget-amounts {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.budget-status {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.budget-status .icon {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+/* Los colores acompañan al texto y al ícono, nunca van solos (decisión 8). */
+.budget-status-near {
+  color: var(--warning);
+}
+
+.budget-status-reached {
+  color: var(--error);
+}
+
+.budget-bar-near .summary-bar-fill {
+  fill: var(--warning);
+}
+
+.budget-bar-reached .summary-bar-fill {
+  fill: var(--error);
+}
+
+.budget-bar-ok .summary-bar-fill {
+  fill: var(--income);
+}
+
+.card-panel .budget-extra {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.budget-over-total {
+  margin: 1rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.budget-form-inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--hairline);
+}
+
+.budget-form-inline input,
+.budget-form input,
+.budget-form select {
+  width: 100%;
+  min-width: 0;
+}
+
+.budget-banner {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  margin: 1rem 0;
+}
+
+.budget-banner p {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.budget-banner .icon {
+  flex: none;
+  color: var(--warning);
+}
+
+.budget-note {
+  display: block;
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.budget-note-alert {
+  color: var(--warning);
+}
+
+@media (min-width: 48rem) {
+  .budgets-screen {
+    max-width: 40rem;
+  }
+}
+
 /* F8b: un backup en modo consulta (docs/PLAN-F8b.md, decisiones 3, 5 y 9) */
 .viewer-title {
   display: grid;

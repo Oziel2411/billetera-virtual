@@ -3,6 +3,8 @@ import * as domain from '../domain';
 import type {
   Account,
   AccountInput,
+  Budget,
+  BudgetInput,
   Card,
   CardDaysInput,
   CardInput,
@@ -41,9 +43,9 @@ import {
  * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
  * 7: objetivos de ahorro, `goals` (F6). 8: filas importadas de un resumen de tarjeta, `importRows` con
  * `provider: 'galicia-visa'` (R4): una app anterior no conoce ese proveedor. 9: el pago mínimo en las
- * correcciones de un resumen (`card.overrides`, R4b).
+ * correcciones de un resumen (`card.overrides`, R4b). 10: presupuestos, `budgets` (F10).
  */
-export const DATA_VERSION = 9;
+export const DATA_VERSION = 10;
 
 /** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
 export interface ConfirmOccurrenceInput {
@@ -145,6 +147,8 @@ export interface VaultSnapshot {
   readonly recurringRules: readonly RecurringRule[];
   /** Objetivos de ahorro, con sus aportes y retiros (F6). El nombre es el de la colección: lo exige el backup. */
   readonly goals: readonly Goal[];
+  /** Presupuestos por categoría (F10). El nombre es el de la colección: lo exige el backup. */
+  readonly budgets: readonly Budget[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
 }
@@ -168,6 +172,7 @@ export interface VaultExport {
   readonly importRows: readonly ImportRow[];
   readonly recurringRules: readonly RecurringRule[];
   readonly goals: readonly Goal[];
+  readonly budgets: readonly Budget[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
@@ -195,6 +200,7 @@ const EMPTY: VaultSnapshot = {
   importRows: [],
   recurringRules: [],
   goals: [],
+  budgets: [],
   lastBackupOn: null,
 };
 
@@ -248,6 +254,7 @@ export class VaultStore {
   private readonly importRows: EncryptedRepo<ImportRow>;
   private readonly recurringRules: EncryptedRepo<RecurringRule>;
   private readonly goals: EncryptedRepo<Goal>;
+  private readonly budgets: EncryptedRepo<Budget>;
   private readonly settings: EncryptedRepo<VaultSettings>;
   private readonly readOnly: boolean;
 
@@ -265,6 +272,7 @@ export class VaultStore {
     this.importRows = new EncryptedRepo(adapter, key, 'importRows', domain.parseImportRow);
     this.recurringRules = new EncryptedRepo(adapter, key, 'recurringRules', domain.parseRule);
     this.goals = new EncryptedRepo(adapter, key, 'goals', domain.parseGoal);
+    this.budgets = new EncryptedRepo(adapter, key, 'budgets', domain.parseBudget);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -319,6 +327,9 @@ export class VaultStore {
     if (settings.dataVersion < 9 && cards.some((card) => domain.hasMinimumPayment(card))) {
       throw new CorruptDataError('cards');
     }
+    const budgets = await this.loadAll('budgets', this.budgets);
+    // Invariante: no hay presupuestos en una bóveda anterior a la versión 10 (F10).
+    if (settings.dataVersion < 10 && budgets.length > 0) throw new CorruptDataError('budgets');
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -340,6 +351,7 @@ export class VaultStore {
       importRows,
       recurringRules,
       goals,
+      budgets,
       lastBackupOn: settings.lastBackupOn ?? null,
     };
     this.emit();
@@ -354,7 +366,7 @@ export class VaultStore {
     return this.enqueueRead(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules, goals } =
+      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules, goals, budgets } =
         this.snapshot;
       return Promise.resolve({
         settings,
@@ -366,6 +378,7 @@ export class VaultStore {
         importRows,
         recurringRules,
         goals,
+        budgets,
       });
     });
   }
@@ -581,7 +594,12 @@ export class VaultStore {
   deleteCategory(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.categories, id);
-      domain.assertCanDeleteCategory(id, this.snapshot.transactions, this.snapshot.recurringRules);
+      domain.assertCanDeleteCategory(
+        id,
+        this.snapshot.transactions,
+        this.snapshot.recurringRules,
+        this.snapshot.budgets,
+      );
       await this.commit([this.categories.prepareDelete(id)], (s) => ({
         ...s,
         categories: removeById(s.categories, id),
@@ -1123,6 +1141,42 @@ export class VaultStore {
     return this.enqueue(async () =>
       this.saveGoal(domain.removeMovement(findOrThrow(this.snapshot.goals, goalId), movementId)),
     );
+  }
+
+  /** Un presupuesto nuevo, con su monto desde el mes de hoy (`now` en Buenos Aires). docs/PLAN-F10.md §3. */
+  createBudget(input: BudgetInput, now: Date): Promise<Budget> {
+    return this.enqueue(async () => {
+      const budget = domain.createBudget(
+        newId(),
+        input,
+        this.snapshot.budgets,
+        this.snapshot.categories,
+        domain.todayIn(now),
+      );
+      const op = await this.budgets.preparePut(budget);
+      await this.commit([op], (s) => ({ ...s, budgets: [...s.budgets, budget] }));
+      return budget;
+    });
+  }
+
+  /** El monto pasa a valer desde el mes de hoy (decisión 2). Con el mismo monto vigente no escribe. */
+  setBudgetAmount(id: string, amountMinor: number, now: Date): Promise<Budget> {
+    return this.enqueue(async () => {
+      const current = findOrThrow(this.snapshot.budgets, id);
+      const budget = domain.setBudgetAmount(current, amountMinor, domain.todayIn(now));
+      if (budget === current) return current;
+      const op = await this.budgets.preparePut(budget);
+      await this.commit([op], (s) => ({ ...s, budgets: replaceById(s.budgets, budget) }));
+      return budget;
+    });
+  }
+
+  /** Borra el presupuesto entero, con su historia. */
+  deleteBudget(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.budgets, id);
+      await this.commit([this.budgets.prepareDelete(id)], (s) => ({ ...s, budgets: removeById(s.budgets, id) }));
+    });
   }
 
   private async saveRule(rule: RecurringRule): Promise<RecurringRule> {

@@ -15,8 +15,9 @@ import {
   suggestSource,
 } from '../app';
 import type { Draft, VaultSnapshot, VaultStore } from '../app';
-import { formatDayLabel, formatMonthLabel, formatMoney, isLocalDate, statementFor, todayIn } from '../domain';
+import { budgetAlert, formatDayLabel, formatMonthLabel, formatMoney, isLocalDate, statementFor, todayIn } from '../domain';
 import type { CategoryKind, Currency, Transaction, TransactionSource } from '../domain';
+import { alertLines } from './budget-text';
 import { draftErrorMessage, transactionErrorMessage } from './error-messages';
 import { describeInstallments } from './installments-text';
 
@@ -69,6 +70,8 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  /** F10: cuánto lleva el presupuesto de lo recién guardado (docs/PLAN-F10.md, decisión 9). */
+  const [budgetNote, setBudgetNote] = useState<readonly string[]>([]);
   const savingRef = useRef(false);
 
   // Al editar, lo archivado que ya usa el movimiento sigue en las listas.
@@ -124,6 +127,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     setDraft((current) => ({ ...current, ...patch }));
     setError(null);
     setStatus(null);
+    setBudgetNote([]);
   }
 
   function chooseDate(value: string): void {
@@ -141,15 +145,17 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     setBusy(true);
     setError(null);
     setStatus(null);
+    setBudgetNote([]);
     try {
       const result = buildTransactionInput(draft, snapshot.accounts, snapshot.cards, new Date());
       if (!result.ok) {
         setError(draftErrorMessage(result.error));
         return;
       }
+      let created: Transaction | null = null;
       try {
         if (mode.kind === 'edit') await store.updateTransaction(mode.transaction.id, result.input);
-        else await store.createTransaction(result.input);
+        else created = await store.createTransaction(result.input);
       } catch (e) {
         setError(transactionErrorMessage(e));
         return;
@@ -166,6 +172,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
         return;
       }
       setStatus(message);
+      if (created !== null) setBudgetNote(budgetNoteFor(created));
       setDraft((current) => ({
         ...current,
         amountText: '',
@@ -180,6 +187,18 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     } finally {
       savingRef.current = false;
       setBusy(false);
+    }
+  }
+
+  /** Las líneas del presupuesto del gasto recién creado, con el snapshot de después de guardar. Nunca lanza. */
+  function budgetNoteFor(tx: Transaction): string[] {
+    const after = store.getSnapshot();
+    try {
+      const alert = budgetAlert(tx, after.budgets, after.transactions, after.cards, after.categories);
+      return alert === null ? [] : alertLines(alert, after.categories);
+    } catch (e) {
+      if (e instanceof RangeError) return [];
+      throw e;
     }
   }
 
@@ -253,6 +272,11 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
       )}
       <p className="status" aria-live="polite">
         {status}
+        {budgetNote.map((line) => (
+          <span key={line} className={line.startsWith('Ojo:') ? 'budget-note budget-note-alert' : 'budget-note'}>
+            {line}
+          </span>
+        ))}
       </p>
 
       <div className="category-grid" role="group" aria-label="Categoría">

@@ -384,6 +384,6 @@ describe('R4b: el resumen anterior y el pago mínimo', () => {
     await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: 8 });
     const other = new VaultStore(reopen(name), key);
     await other.load();
-    expect((await anyRepo(adapter, 'settings').get(SETTINGS_ID))?.['dataVersion']).toBe(9);
+    expect((await anyRepo(adapter, 'settings').get(SETTINGS_ID))?.['dataVersion']).toBe(10);
   });
 });

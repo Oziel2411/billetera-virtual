@@ -167,6 +167,7 @@ function sortSnapshot(snapshot: VaultSnapshot): VaultSnapshot {
     importRows: sort(snapshot.importRows),
     recurringRules: sort(snapshot.recurringRules),
     goals: sort(snapshot.goals),
+    budgets: sort(snapshot.budgets),
   };
 }
 
@@ -296,6 +297,9 @@ describe('ida y vuelta completa', () => {
     );
     await store.addGoalMovement(goal.id, { kind: 'deposit', amountMinor: 10_000, date: '2026-12-01', note: 'aguinaldo' }, ruleNow);
     await store.addGoalMovement(goal.id, { kind: 'withdrawal', amountMinor: 5_000, date: '2026-12-02', note: '' }, ruleNow);
+    const budget = await store.createBudget({ scope: { kind: 'category', categoryId: groceriesId }, currency: 'ARS', amountMinor: 40_000_000 }, ruleNow);
+    await store.setBudgetAmount(budget.id, 45_000_000, new Date('2027-01-05T15:00:00Z'));
+    await store.createBudget({ scope: { kind: 'total' }, currency: 'USD', amountMinor: 50_000 }, ruleNow);
     await store.markBackup(new Date('2026-11-20T15:00:00Z'));
 
     // Claves desconocidas en la raíz de un movimiento, dentro de su `source` y en `settings`.
@@ -342,6 +346,11 @@ describe('ida y vuelta completa', () => {
     ]);
     expect(restored.getSnapshot().transactions.filter((t) => t.recurringRuleId === rule.id)).toHaveLength(1);
     expect(restored.getSnapshot().goals).toStrictEqual(original.getSnapshot().goals);
+    expect(sortSnapshot(restored.getSnapshot()).budgets).toStrictEqual(sortSnapshot(original.getSnapshot()).budgets);
+    expect(restored.getSnapshot().budgets.find((b) => b.id === budget.id)?.limits).toStrictEqual([
+      { from: '2026-12', amountMinor: 40_000_000 },
+      { from: '2027-01', amountMinor: 45_000_000 },
+    ]);
     expect(restored.getSnapshot().goals[0]?.movements.map((m) => m.kind)).toStrictEqual(['deposit', 'deposit', 'withdrawal']);
     expect(restored.getSnapshot().cardPayments.find((p) => p.conversion !== undefined)?.conversion).toStrictEqual({
       paidArsMinor: 12_345_000,
@@ -703,9 +712,36 @@ describe('versiones de datos (payloads armados a mano)', () => {
     }
   });
 
-  it('v10 → UnsupportedDataVersionError', async () => {
+  const handBudget = {
+    id: '99999999-0000-4000-8000-000000000901',
+    scope: { kind: 'category', categoryId: DEFAULT_CATEGORIES[0]?.id ?? '' },
+    currency: 'ARS',
+    limits: [
+      { from: '2026-11', amountMinor: 40_000_000 },
+      { from: '2026-12', amountMinor: 45_000_000 },
+    ],
+  };
+  const v9Base = { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] };
+
+  it('un payload v9 con presupuestos → CorruptBackupError (la colección empieza en la v10)', async () => {
+    const text = await sealHand(handPayload(9, { ...v9Base, budgets: [handBudget] }));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('un payload v10 sin budgets → CorruptBackupError (es obligatoria desde la v10)', async () => {
+    const text = await sealHand(handPayload(10, v9Base));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v10 armado a mano, con un presupuesto → se restaura igual', async () => {
+    const staged = await stageBackupWithKey(await sealHand(handPayload(10, { ...v9Base, budgets: [handBudget] })), key);
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().budgets).toStrictEqual([handBudget]);
+  });
+
+  it('v11 → UnsupportedDataVersionError', async () => {
     const text = await sealHand(
-      handPayload(10, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [] }),
+      handPayload(11, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [], budgets: [] }),
     );
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
@@ -1073,7 +1109,41 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().importRows).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(9);
+      expect(DATA_VERSION).toBe(10);
+    });
+  }
+
+  for (const format of [1, 2] as const) {
+    it(`formato ${String(format)} con un payload v9 (sin presupuestos, F10) se restaura y migra a la 10`, async () => {
+      const payload = {
+        kind: 'billetera-backup-payload',
+        dataVersion: 9,
+        exportedOn: '2026-12-02',
+        collections: {
+          settings: [{ id: SETTINGS_ID, dataVersion: 9 }],
+          accounts: DEFAULT_ACCOUNTS,
+          categories: DEFAULT_CATEGORIES,
+          cards: [],
+          transactions: [],
+          cardPayments: [],
+          importRows: [],
+          recurringRules: [],
+          goals: [],
+        },
+        pad: '',
+      };
+      const sealed = await sealHand(payload);
+      const text = format === 1 ? await asFormat1(sealed) : sealed;
+      const staged = await stageBackup(new File([text], 'b.json'), PASSPHRASE);
+      expect(staged.summary.dataVersion).toBe(9);
+      const { adapter, name } = freshDb();
+      await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+      const dek = await unlockVault(reopen(name), PASSPHRASE);
+      const reopened = new VaultStore(reopen(name), dek);
+      await reopened.load();
+      expect(reopened.getSnapshot().budgets).toStrictEqual([]);
+      expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+      expect(DATA_VERSION).toBe(10);
     });
   }
 
@@ -1107,7 +1177,7 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().cards[0]?.overrides).toStrictEqual([{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04' }]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(9);
+      expect(DATA_VERSION).toBe(10);
     });
   }
 

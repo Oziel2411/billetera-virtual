@@ -239,6 +239,24 @@ describe('VaultStore en solo lectura (F8b)', () => {
     expect(memory.dump()).toStrictEqual(before);
   });
 
+  it('F10: un backup v9 se abre con budgets: [] y sin escribir; los presupuestos no se pueden tocar', async () => {
+    const memory = await vaultWithData();
+    const settingsRepo = new EncryptedRepo<VaultSettings>(memory, key, 'settings', (value) => value as VaultSettings);
+    await memory.transaction([await settingsRepo.preparePut({ id: SETTINGS_ID, dataVersion: 9 })]);
+    const before = memory.dump();
+    const { store, spy } = await readOnlyOver(memory);
+    expect(store.getSnapshot().budgets).toStrictEqual([]);
+    expect((await store.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+    const categoryId = DEFAULT_CATEGORIES[0]?.id ?? '';
+    await expect(
+      store.createBudget({ scope: { kind: 'category', categoryId }, currency: 'ARS', amountMinor: 100 }, NOW),
+    ).rejects.toBeInstanceOf(ReadOnlyVaultError);
+    await expect(store.setBudgetAmount('no-existe', 100, NOW)).rejects.toBeInstanceOf(ReadOnlyVaultError);
+    await expect(store.deleteBudget('no-existe')).rejects.toBeInstanceOf(ReadOnlyVaultError);
+    expect(spy.writes).toStrictEqual([]);
+    expect(memory.dump()).toStrictEqual(before);
+  });
+
   it('load() sin settings: CorruptDataError, y no se siembra nada', async () => {
     const memory = new MemoryAdapter();
     const spy = new SpyAdapter(memory);

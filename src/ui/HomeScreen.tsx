@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { backupReminder, useSession, useVault } from '../app';
 import { formatDayLabel, todayIn } from '../domain';
 import { BackupScreen } from './BackupScreen';
+import { BudgetBanner } from './BudgetBanner';
+import { BudgetsScreen } from './BudgetsScreen';
 import { CardsScreen } from './CardsScreen';
 import { GoalsScreen } from './GoalsScreen';
 import { HistoryScreen } from './HistoryScreen';
@@ -15,7 +17,7 @@ import { SettingsScreen } from './SettingsScreen';
 import { SummaryScreen } from './SummaryScreen';
 import { resetViewport } from './viewport';
 
-type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings' | 'recurring' | 'goals';
+type Module = 'entry' | 'history' | 'summary' | 'cards' | 'backup' | 'import' | 'settings' | 'recurring' | 'goals' | 'budgets';
 
 /** Las pestañas del menú. Ajustes no es una: va arriba, al lado de Bloquear (docs/PLAN-F9.md, decisión 8). */
 const MODULES: readonly { readonly id: Module; readonly label: string; readonly icon: IconName }[] = [
@@ -119,6 +121,15 @@ export function HomeScreen() {
         )}
         {/* F5: lo vencido de las reglas, arriba (docs/PLAN-F5.md, decisión 7). Sin menú nuevo. */}
         {!staged && <RecurringDue snapshot={snapshot} store={store} />}
+        {/* F10: aviso si algún presupuesto del mes está cerca o pasado (docs/PLAN-F10.md, decisión 9). */}
+        {!staged && (
+          <BudgetBanner
+            snapshot={snapshot}
+            onOpen={() => {
+              go('budgets');
+            }}
+          />
+        )}
         <QuickEntry snapshot={snapshot} store={store} />
         {!staged && (
           <div className="home-extras">
@@ -141,6 +152,16 @@ export function HomeScreen() {
             >
               Objetivos
             </button>
+            {/* F10: los presupuestos, al lado de Objetivos (docs/PLAN-F10.md, decisión 11). */}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                go('budgets');
+              }}
+            >
+              Presupuestos
+            </button>
           </div>
         )}
       </main>
@@ -154,6 +175,15 @@ export function HomeScreen() {
       {module === 'settings' && <SettingsScreen />}
       {module === 'recurring' && (
         <RecurringScreen
+          snapshot={snapshot}
+          store={store}
+          onBack={() => {
+            go('entry');
+          }}
+        />
+      )}
+      {module === 'budgets' && (
+        <BudgetsScreen
           snapshot={snapshot}
           store={store}
           onBack={() => {
