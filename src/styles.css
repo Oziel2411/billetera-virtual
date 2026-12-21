@@ -1847,3 +1847,115 @@ select optgroup {
 .viewer-entry p {
   margin: 0;
 }
+
+/* Tarjetas: arriba lo que hay que pagar, abajo la lista de resúmenes */
+.to-pay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.to-pay-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.to-pay-amount {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.status-pill {
+  display: inline-block;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.status-danger {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+.status-warning {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.status-success {
+  color: var(--income);
+  border-color: var(--income);
+}
+
+.status-accent {
+  color: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+.status-neutral {
+  color: var(--text-secondary);
+}
+
+.statement-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.statement-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  border-top: 1px solid var(--hairline);
+}
+
+button.statement-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0.6rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+}
+
+.statement-row-main,
+.statement-row-side {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.statement-row-side {
+  justify-items: end;
+  text-align: right;
+}
+
+.card-options > summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch);
+  cursor: pointer;
+  color: var(--text-secondary);
+}

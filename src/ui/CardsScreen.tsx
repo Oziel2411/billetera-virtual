@@ -34,6 +34,8 @@ import type {
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
 import { minimumAmounts } from './statement-text';
+import { STATUS_LABELS, periodToPay, statementStatus } from './card-overview';
+import type { StatementStatus, StatementSummary } from './card-overview';
 
 const DOLLAR_LABELS: Record<DollarType, string> = {
   oficial: 'Oficial',
@@ -614,6 +616,155 @@ function StatementBlock({ title, card, period, transactions, categories, payment
   );
 }
 
+function amountsText(amounts: Record<Currency, number>): string {
+  const parts = [formatMoney({ amountMinor: amounts.ARS, currency: 'ARS' })];
+  if (amounts.USD !== 0) parts.push(formatMoney({ amountMinor: amounts.USD, currency: 'USD' }));
+  return parts.join(' + ');
+}
+
+const STATUS_CLASS: Record<StatementStatus, string> = {
+  next: 'status-neutral',
+  open: 'status-accent',
+  overdue: 'status-danger',
+  unpaid: 'status-warning',
+  paid: 'status-success',
+  empty: 'status-neutral',
+};
+
+interface CardOverviewProps {
+  readonly card: Card;
+  readonly open: YearMonth;
+  readonly transactions: readonly Transaction[];
+  readonly categories: readonly Category[];
+  readonly payments: readonly CardPayment[];
+  readonly store: VaultStore | null;
+  readonly guard: Guard;
+  readonly pending: Record<Currency, number> | null;
+}
+
+/**
+ * Arriba, "A pagar": el resumen cerrado más viejo con saldo (o el que está en curso), con el total,
+ * el mínimo y un solo botón para pagar. Abajo, la lista de resúmenes con su estado; al tocar uno se
+ * abre su detalle (consumos, pagos y fechas).
+ */
+function CardOverview({ card, open, transactions, categories, payments, store, guard, pending }: CardOverviewProps) {
+  const today = todayIn(new Date());
+  const [expanded, setExpanded] = useState<YearMonth | null>(null);
+  const [paying, setPaying] = useState(false);
+
+  const summaries = useMemo((): StatementSummary[] => {
+    const periods = [shiftMonth(open, 1), open, shiftMonth(open, -1), shiftMonth(open, -2)].filter(
+      (period): period is YearMonth => period !== null,
+    );
+    return periods.map((period) => {
+      try {
+        const balance = statementBalance(card, transactions, payments, period);
+        return { period, due: dueOf(card, period), debt: balance.debt, balance: balance.balance };
+      } catch {
+        return { period, due: dueOf(card, period), debt: null, balance: null }; // desborde
+      }
+    });
+  }, [card, transactions, payments, open]);
+
+  const toPay = periodToPay(summaries, open);
+  const hero = summaries.find((summary) => summary.period === toPay);
+  const heroStatus = hero === undefined ? 'open' : statementStatus(hero, open, today);
+  const heroOverride = card.overrides.find((item) => item.period === toPay);
+  const target = `${card.id}:${toPay}`;
+
+  return (
+    <>
+      {hero !== undefined && (
+        <div className="to-pay">
+          <div className="to-pay-head">
+            <span className="hint">
+              {heroStatus === 'open' ? 'En curso' : 'A pagar'} · {formatMonthLabel(toPay)}
+            </span>
+            {hero.due !== null && (
+              <span className={`status-pill ${STATUS_CLASS[heroStatus]}`}>
+                {heroStatus === 'overdue' ? 'Venció' : 'Vence'} {formatDayLabel(hero.due)}
+              </span>
+            )}
+          </div>
+          <p className="to-pay-amount">{hero.balance === null ? 'Total no disponible' : amountsText(hero.balance)}</p>
+          {(heroOverride?.minimumPaymentMinor !== undefined || heroOverride?.minimumPaymentUsdMinor !== undefined) && (
+            <p className="hint">
+              Pago mínimo: {minimumAmounts(heroOverride.minimumPaymentMinor, heroOverride.minimumPaymentUsdMinor)}
+            </p>
+          )}
+          {heroStatus === 'open' && <p className="hint">No hay resúmenes cerrados sin pagar.</p>}
+          {store === null ? null : paying ? (
+            <PaymentForm
+              card={card}
+              period={toPay}
+              target={target}
+              balance={hero.balance}
+              store={store}
+              guard={guard}
+              onClose={() => { setPaying(false); }}
+            />
+          ) : (
+            heroStatus !== 'open' && (
+              <div className="card-actions">
+                <button type="button" onClick={() => { setPaying(true); }}>
+                  Registrar pago
+                </button>
+              </div>
+            )
+          )}
+          <ErrorLine guard={guard} target={target} />
+        </div>
+      )}
+
+      <ul className="statement-list">
+        {summaries.map((summary) => {
+          const status = statementStatus(summary, open, today);
+          const isOpen = expanded === summary.period;
+          return (
+            <li key={summary.period}>
+              <button
+                type="button"
+                className="statement-row"
+                aria-expanded={isOpen}
+                onClick={() => { setExpanded(isOpen ? null : summary.period); }}
+              >
+                <span className="statement-row-main">
+                  <span>{formatMonthLabel(summary.period)}</span>
+                  <span className="hint">
+                    {summary.due === null ? 'sin vencimiento' : `vence ${formatDayLabel(summary.due)}`}
+                  </span>
+                </span>
+                <span className="statement-row-side">
+                  <span>{summary.debt === null ? '—' : amountsText(summary.debt)}</span>
+                  <span className={`status-pill ${STATUS_CLASS[status]}`}>{STATUS_LABELS[status]}</span>
+                </span>
+              </button>
+              {isOpen && (
+                <StatementBlock
+                  title="Detalle"
+                  card={card}
+                  period={summary.period}
+                  transactions={transactions}
+                  categories={categories}
+                  payments={payments}
+                  store={store}
+                  guard={guard}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {pending !== null && (pending.ARS !== 0 || pending.USD !== 0) && (
+        <p className="hint">
+          Cuotas y compras que van a resúmenes siguientes: {amountsText(pending)}
+        </p>
+      )}
+    </>
+  );
+}
+
 interface CardPanelProps {
   readonly card: Card;
   readonly transactions: readonly Transaction[];
@@ -632,8 +783,6 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   const [confirming, setConfirming] = useState<'archive' | 'delete' | null>(null);
 
   const open = statementFor(card, todayIn(new Date()));
-  const next = open === null ? null : shiftMonth(open, 1);
-  const lastClosed = open === null ? null : shiftMonth(open, -1);
   const pending = useMemo(() => {
     if (open === null) return null;
     try {
@@ -685,55 +834,16 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
       {open === null ? (
         <p className="hint">Sin resumen abierto.</p>
       ) : (
-        <StatementBlock
-          title="Resumen actual"
+        <CardOverview
           card={card}
-          period={open}
+          open={open}
           transactions={transactions}
           categories={categories}
           payments={payments}
           store={store}
           guard={guard}
+          pending={pending}
         />
-      )}
-      {next !== null && (
-        <StatementBlock
-          title="Siguiente"
-          card={card}
-          period={next}
-          transactions={transactions}
-          categories={categories}
-          payments={payments}
-          store={store}
-          guard={guard}
-        />
-      )}
-      {lastClosed !== null && (
-        <StatementBlock
-          title="Último cerrado"
-          card={card}
-          period={lastClosed}
-          transactions={transactions}
-          categories={categories}
-          payments={payments}
-          store={store}
-          guard={guard}
-        />
-      )}
-
-      {pending !== null && (pending.ARS !== 0 || pending.USD !== 0) && (
-        <>
-        <p>
-          En resúmenes siguientes:{' '}
-          {[
-            pending.ARS !== 0 ? formatMoney({ amountMinor: pending.ARS, currency: 'ARS' }) : null,
-            pending.USD !== 0 ? formatMoney({ amountMinor: pending.USD, currency: 'USD' }) : null,
-          ]
-            .filter((text) => text !== null)
-            .join(' · ')}
-        </p>
-        <p className="hint">Cuotas restantes y compras posteriores al cierre.</p>
-        </>
       )}
 
       <ErrorLine guard={guard} target={card.id} />
@@ -786,17 +896,20 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
           </button>
         </div>
       ) : (
-        <div className="card-actions">
-          <button type="button" className="secondary" onClick={startEditing}>
-            Editar
-          </button>
-          <button type="button" className="secondary" onClick={() => { setConfirming('archive'); }}>
-            Archivar
-          </button>
-          <button type="button" className="secondary" onClick={() => { setConfirming('delete'); }}>
-            Borrar
-          </button>
-        </div>
+        <details className="card-options">
+          <summary>Opciones de la tarjeta</summary>
+          <div className="card-actions">
+            <button type="button" className="secondary" onClick={startEditing}>
+              Editar
+            </button>
+            <button type="button" className="secondary" onClick={() => { setConfirming('archive'); }}>
+              Archivar
+            </button>
+            <button type="button" className="secondary" onClick={() => { setConfirming('delete'); }}>
+              Borrar
+            </button>
+          </div>
+        </details>
       )}
     </section>
   );
