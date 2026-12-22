@@ -204,3 +204,4 @@ export {
   setBudgetAmount,
 } from './budget';
 export type { Budget, BudgetAlert, BudgetInput, BudgetLevel, BudgetLimit, BudgetLine, BudgetScope } from './budget';
+export { MP_REPORT_CURRENCY, MP_REPORT_HEADER_V2 } from './mp-report';

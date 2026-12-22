@@ -1,8 +1,10 @@
 // Reporte de Mercado Pago INVENTADO para los tests: misma forma que el real, ningún dato real.
 // Los ids empiezan con 9 y los montos son redondos a propósito. Nunca copiar acá un reporte real.
-import { MP_REPORT_HEADER } from './mp-report';
+import { MP_REPORT_HEADER, MP_REPORT_HEADER_V2 } from './mp-report';
 
 export const MP_HEADER_LINE = MP_REPORT_HEADER.join(';');
+/** El encabezado del formato nuevo (`settlement_v2`, docs/PLAN-F11.md, D17). */
+export const MP_HEADER_LINE_V2 = MP_REPORT_HEADER_V2.join(';');
 
 interface FixtureRow {
   readonly id: string;
@@ -12,6 +14,10 @@ interface FixtureRow {
   readonly at: string;
   readonly unit?: string;
   readonly subUnit?: string;
+  /** Solo en el formato nuevo: `PAYMENT_METHOD` (por ejemplo, `consumer_credits`). */
+  readonly detail?: string;
+  /** Solo en el formato nuevo: `TRANSACTION_CURRENCY`. Por defecto, `ARS`. */
+  readonly currency?: string;
 }
 
 /** Una línea del reporte, con los campos que no se usan rellenados igual que en el original. */
@@ -34,6 +40,31 @@ export function mpLine(row: FixtureRow): string {
 
 export function mpReportText(rows: readonly FixtureRow[], lineEnd = '\n'): string {
   return [MP_HEADER_LINE, ...rows.map(mpLine), ''].join(lineEnd);
+}
+
+/** La misma fila en el formato nuevo: 15 columnas en otro orden (D17). */
+export function mpLineV2(row: FixtureRow): string {
+  return [
+    row.at,
+    row.at,
+    row.at,
+    row.id,
+    row.method ?? 'available_money',
+    row.type ?? 'SETTLEMENT',
+    row.amount,
+    '0.00',
+    row.amount,
+    '0.00',
+    row.unit ?? '',
+    row.subUnit ?? '',
+    row.detail ?? '',
+    row.currency ?? 'ARS',
+    row.amount,
+  ].join(';');
+}
+
+export function mpReportTextV2(rows: readonly FixtureRow[], lineEnd = '\n'): string {
+  return [MP_HEADER_LINE_V2, ...rows.map(mpLineV2), ''].join(lineEnd);
 }
 
 /** Un reporte de ejemplo con un caso de cada clase. */
