@@ -135,6 +135,11 @@ const READS = new Set([
   'loadAll',
   'emit',
   'seedIfNeeded',
+  // F11: auxiliares puros de los créditos. No escriben: calculan o arman operaciones que después van a `commit`.
+  'creditMark',
+  'deleteTransactionOps',
+  'withoutTransaction',
+  'creditsUnpaidBy',
 ]);
 
 /** Corre un método por su nombre y devuelve lo que lanzó (sincrónico o como promesa rechazada). */
@@ -161,6 +166,8 @@ describe('VaultStore en solo lectura (F8b)', () => {
     expect(rule).toBeDefined();
     const goal = snapshot.goals[0];
     expect(goal).toBeDefined();
+    // F11: un crédito armado en memoria, con la forma que espera `saveCredit`.
+    const credit = { id: '99999999-0000-4000-8000-000000000900', provider: 'Mercado Crédito', description: '', categoryId: 'x', currency: 'ARS', purchaseDate: '2026-12-01', installments: [{ number: 1, due: '2027-01-10', amountMinor: 100 }] };
     let notified = 0;
     store.subscribe(() => {
       notified++;
@@ -171,6 +178,8 @@ describe('VaultStore en solo lectura (F8b)', () => {
       saveCard: [card],
       saveRule: [rule],
       saveGoal: [goal],
+      saveCredit: [credit],
+      saveCreditPayment: [{ credit, transaction: snapshot.transactions[0] }, 'create'],
       commit: [[], (current: unknown) => current],
       persist: [[]],
       enqueue: [() => Promise.resolve()],
@@ -253,6 +262,22 @@ describe('VaultStore en solo lectura (F8b)', () => {
     ).rejects.toBeInstanceOf(ReadOnlyVaultError);
     await expect(store.setBudgetAmount('no-existe', 100, NOW)).rejects.toBeInstanceOf(ReadOnlyVaultError);
     await expect(store.deleteBudget('no-existe')).rejects.toBeInstanceOf(ReadOnlyVaultError);
+    expect(spy.writes).toStrictEqual([]);
+    expect(memory.dump()).toStrictEqual(before);
+  });
+
+  it('F11: un backup v10 se abre con credits: [] y sin escribir; los créditos no se pueden tocar', async () => {
+    const memory = await vaultWithData();
+    const settingsRepo = new EncryptedRepo<VaultSettings>(memory, key, 'settings', (value) => value as VaultSettings);
+    await memory.transaction([await settingsRepo.preparePut({ id: SETTINGS_ID, dataVersion: 10 })]);
+    const before = memory.dump();
+    const { store, spy } = await readOnlyOver(memory);
+    expect(store.getSnapshot().credits).toStrictEqual([]);
+    expect((await store.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+    await expect(store.deleteCredit('no-existe')).rejects.toBeInstanceOf(ReadOnlyVaultError);
+    await expect(store.payInstallments('no-existe', [1], { date: '2027-01-15', accountId: 'x' })).rejects.toBeInstanceOf(
+      ReadOnlyVaultError,
+    );
     expect(spy.writes).toStrictEqual([]);
     expect(memory.dump()).toStrictEqual(before);
   });

@@ -165,7 +165,7 @@ describe('VaultStore: presupuestos (F10)', () => {
     expect(store.getSnapshot().budgets).toStrictEqual([]);
     const after = await readSettings(adapter);
     expect(after['dataVersion']).toBe(DATA_VERSION);
-    expect(DATA_VERSION).toBe(10);
+    expect(DATA_VERSION).toBe(11);
     expect(after['futuro']).toStrictEqual({ x: 1 });
   });
 

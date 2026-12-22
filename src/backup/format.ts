@@ -53,6 +53,7 @@ export const BACKUP_COLLECTIONS = [
   'recurringRules',
   'goals',
   'budgets',
+  'credits',
 ] as const;
 export type BackupCollection = (typeof BACKUP_COLLECTIONS)[number];
 
@@ -68,6 +69,7 @@ const REQUIRED_SINCE: Record<BackupCollection, number> = {
   recurringRules: 6, // F5
   goals: 7, // F6
   budgets: 10, // F10
+  credits: 11, // F11
 };
 
 export interface BackupKdf {

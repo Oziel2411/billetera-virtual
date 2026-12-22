@@ -11,13 +11,18 @@ import type {
   CardPayment,
   Category,
   CategoryInput,
+  Credit,
+  CreditEditInput,
+  CreditInput,
   Goal,
   GoalInput,
   GoalMovementInput,
   ImportDecision,
   ImportRow,
+  InstallmentEditInput,
   LocalDate,
   MpRow,
+  PayInput,
   PaymentInput,
   RecurringRule,
   RuleInput,
@@ -43,9 +48,16 @@ import {
  * 5: filas importadas de Mercado Pago, `importRows` (F9). 6: reglas recurrentes, `recurringRules` (F5).
  * 7: objetivos de ahorro, `goals` (F6). 8: filas importadas de un resumen de tarjeta, `importRows` con
  * `provider: 'galicia-visa'` (R4): una app anterior no conoce ese proveedor. 9: el pago mínimo en las
- * correcciones de un resumen (`card.overrides`, R4b). 10: presupuestos, `budgets` (F10).
+ * correcciones de un resumen (`card.overrides`, R4b). 10: presupuestos, `budgets` (F10). 11: créditos,
+ * `credits`, `creditId` en movimientos y la decisión `credit` en `importRows` (F11).
  */
-export const DATA_VERSION = 10;
+export const DATA_VERSION = 11;
+
+/** El resultado de pagar o vincular cuotas: el crédito y el gasto, escritos juntos (docs/PLAN-F11.md, D4 y D5). */
+export interface CreditPaymentResult {
+  readonly credit: Credit;
+  readonly transaction: Transaction;
+}
 
 /** Lo que se confirma de un período vencido (docs/PLAN-F5.md, decisiones 2 y 3). */
 export interface ConfirmOccurrenceInput {
@@ -149,6 +161,8 @@ export interface VaultSnapshot {
   readonly goals: readonly Goal[];
   /** Presupuestos por categoría (F10). El nombre es el de la colección: lo exige el backup. */
   readonly budgets: readonly Budget[];
+  /** Créditos, con sus cuotas y pagos (F11). El nombre es el de la colección: lo exige el backup. */
+  readonly credits: readonly Credit[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
   /** Con cuántos días de anticipación se avisa un vencimiento (F11, `settings.dueNoticeDays`). */
@@ -177,6 +191,7 @@ export interface VaultExport {
   readonly recurringRules: readonly RecurringRule[];
   readonly goals: readonly Goal[];
   readonly budgets: readonly Budget[];
+  readonly credits: readonly Credit[];
 }
 
 /** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` y `dueNoticeDays` se validan si están. */
@@ -209,6 +224,7 @@ const EMPTY: VaultSnapshot = {
   recurringRules: [],
   goals: [],
   budgets: [],
+  credits: [],
   lastBackupOn: null,
   dueNoticeDays: domain.DEFAULT_DUE_NOTICE_DAYS,
 };
@@ -234,6 +250,37 @@ function isCorruption(error: unknown): boolean {
     error instanceof IntegrityError ||
     error instanceof domain.InvalidEntityError
   );
+}
+
+/**
+ * Los enlaces de los créditos, en los dos sentidos (docs/PLAN-F11.md §3): cada pago con gasto apunta a un movimiento
+ * que existe y lleva ese `creditId`; cada movimiento con `creditId` apunta a un crédito que lo tiene en alguna cuota;
+ * y cada marca `credit` del import, a un crédito que existe.
+ */
+function assertCreditLinks(
+  credits: readonly Credit[],
+  transactions: readonly Transaction[],
+  importRows: readonly ImportRow[],
+): void {
+  const txById = new Map(transactions.map((tx) => [tx.id, tx]));
+  const paidBy = new Map<string, Set<string>>();
+  for (const credit of credits) {
+    const ids = new Set<string>();
+    for (const item of credit.installments) {
+      if (item.payment?.kind !== 'transaction') continue;
+      const tx = txById.get(item.payment.transactionId);
+      if (tx === undefined || tx.creditId !== credit.id) throw new CorruptDataError('credits');
+      ids.add(tx.id);
+    }
+    paidBy.set(credit.id, ids);
+  }
+  for (const tx of transactions) {
+    if (tx.creditId === undefined) continue;
+    if (paidBy.get(tx.creditId)?.has(tx.id) !== true) throw new CorruptDataError('credits');
+  }
+  for (const mark of importRows) {
+    if (domain.isCreditMark(mark) && !paidBy.has(mark.creditId)) throw new CorruptDataError('importRows');
+  }
 }
 
 export interface VaultStoreOptions {
@@ -264,6 +311,7 @@ export class VaultStore {
   private readonly recurringRules: EncryptedRepo<RecurringRule>;
   private readonly goals: EncryptedRepo<Goal>;
   private readonly budgets: EncryptedRepo<Budget>;
+  private readonly credits: EncryptedRepo<Credit>;
   private readonly settings: EncryptedRepo<VaultSettings>;
   private readonly readOnly: boolean;
 
@@ -282,6 +330,7 @@ export class VaultStore {
     this.recurringRules = new EncryptedRepo(adapter, key, 'recurringRules', domain.parseRule);
     this.goals = new EncryptedRepo(adapter, key, 'goals', domain.parseGoal);
     this.budgets = new EncryptedRepo(adapter, key, 'budgets', domain.parseBudget);
+    this.credits = new EncryptedRepo(adapter, key, 'credits', domain.parseCredit);
     this.settings = new EncryptedRepo(adapter, key, 'settings', parseSettings);
   }
 
@@ -339,6 +388,14 @@ export class VaultStore {
     const budgets = await this.loadAll('budgets', this.budgets);
     // Invariante: no hay presupuestos en una bóveda anterior a la versión 10 (F10).
     if (settings.dataVersion < 10 && budgets.length > 0) throw new CorruptDataError('budgets');
+    const credits = await this.loadAll('credits', this.credits);
+    // Invariantes de la versión 11 (F11): créditos, su marca en los movimientos y la decisión `credit`.
+    if (settings.dataVersion < 11) {
+      if (credits.length > 0) throw new CorruptDataError('credits');
+      if (transactions.some((tx) => tx.creditId !== undefined)) throw new CorruptDataError('transactions');
+      if (importRows.some((mark) => mark.decision === 'credit')) throw new CorruptDataError('importRows');
+    }
+    assertCreditLinks(credits, transactions, importRows);
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -361,6 +418,7 @@ export class VaultStore {
       recurringRules,
       goals,
       budgets,
+      credits,
       lastBackupOn: settings.lastBackupOn ?? null,
       dueNoticeDays: settings.dueNoticeDays ?? domain.DEFAULT_DUE_NOTICE_DAYS,
     };
@@ -376,8 +434,18 @@ export class VaultStore {
     return this.enqueueRead(() => {
       const settings = this.settingsRecord;
       if (settings === null) return Promise.reject(new Error('La bóveda no está cargada.'));
-      const { accounts, categories, cards, transactions, cardPayments, importRows, recurringRules, goals, budgets } =
-        this.snapshot;
+      const {
+        accounts,
+        categories,
+        cards,
+        transactions,
+        cardPayments,
+        importRows,
+        recurringRules,
+        goals,
+        budgets,
+        credits,
+      } = this.snapshot;
       return Promise.resolve({
         settings,
         accounts,
@@ -389,6 +457,7 @@ export class VaultStore {
         recurringRules,
         goals,
         budgets,
+        credits,
       });
     });
   }
@@ -624,6 +693,7 @@ export class VaultStore {
         this.snapshot.transactions,
         this.snapshot.recurringRules,
         this.snapshot.budgets,
+        this.snapshot.credits,
       );
       await this.commit([this.categories.prepareDelete(id)], (s) => ({
         ...s,
@@ -657,18 +727,12 @@ export class VaultStore {
   /**
    * Borra el movimiento y, en la misma transacción, las marcas de filas importadas vinculadas a él:
    * esas filas vuelven a pendientes la próxima vez que se abra el reporte (docs/PLAN-F9.md, decisión 6).
+   * Si pagaba cuotas de un crédito, esas cuotas vuelven a sin pagar (docs/PLAN-F11.md, D6).
    */
   deleteTransaction(id: string): Promise<void> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.transactions, id);
-      const marks = this.snapshot.importRows.filter((mark) => domain.isLinked(mark) && mark.transactionId === id);
-      const markIds = new Set(marks.map((mark) => mark.id));
-      const ops = [this.transactions.prepareDelete(id), ...marks.map((mark) => this.importRows.prepareDelete(mark.id))];
-      await this.commit(ops, (s) => ({
-        ...s,
-        transactions: removeById(s.transactions, id),
-        importRows: s.importRows.filter((mark) => !markIds.has(mark.id)),
-      }));
+      await this.commit(await this.deleteTransactionOps(id), (s) => this.withoutTransaction(s, id));
     });
   }
 
@@ -703,6 +767,10 @@ export class VaultStore {
         const first = rows[0];
         if (first === undefined) continue;
         try {
+          // Una compra con Mercado Crédito no es un ingreso (docs/PLAN-F11.md, D9): ni con categoría ni vinculada.
+          if ((decision.kind === 'create' || decision.kind === 'match') && rows.some((row) => domain.isConsumerCredit(row))) {
+            throw new domain.ValidationError('invalid-credit');
+          }
           switch (decision.kind) {
             case 'create': {
               const direction = first.direction;
@@ -815,7 +883,8 @@ export class VaultStore {
   unmarkImportRow(id: string): Promise<void> {
     return this.enqueue(async () => {
       const current = findOrThrow(this.snapshot.importRows, id);
-      if (current.decision !== 'matched' && current.decision !== 'ignored') {
+      // `credit` (F11, D9) se desmarca como "Ya lo cargué": el crédito queda.
+      if (current.decision !== 'matched' && current.decision !== 'ignored' && current.decision !== 'credit') {
         throw new domain.ValidationError('in-use');
       }
       await this.commit([this.importRows.prepareDelete(id)], (s) => ({
@@ -1201,6 +1270,175 @@ export class VaultStore {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.budgets, id);
       await this.commit([this.budgets.prepareDelete(id)], (s) => ({ ...s, budgets: removeById(s.budgets, id) }));
+    });
+  }
+
+  // -------------------------------------------------------------------------------------------------
+  // Créditos (docs/PLAN-F11.md §3). Cada método escribe todo lo suyo en un solo `commit`.
+
+  /**
+   * Crea un crédito. Con `importKey` ("Cargar como crédito" desde el import, D9) guarda además la marca
+   * `credit` de esa fila del reporte, en la misma escritura.
+   */
+  createCredit(input: CreditInput, now: Date, importKey?: string): Promise<Credit> {
+    return this.enqueue(async () => {
+      const credit = domain.createCredit(newId(), input, this.snapshot.categories, domain.todayIn(now));
+      const mark = importKey === undefined ? null : this.creditMark(importKey, credit.id);
+      const ops = [await this.credits.preparePut(credit), ...(mark === null ? [] : [await this.importRows.preparePut(mark)])];
+      await this.commit(ops, (s) => ({
+        ...s,
+        credits: [...s.credits, credit],
+        importRows: mark === null ? s.importRows : [...s.importRows, mark],
+      }));
+      return credit;
+    });
+  }
+
+  /** "Ya está cargado como crédito" (D9): la fila del reporte es la compra de un crédito que ya existe. */
+  linkImportToCredit(importKey: string, creditId: string): Promise<ImportRow> {
+    return this.enqueue(async () => {
+      findOrThrow(this.snapshot.credits, creditId);
+      const mark = this.creditMark(importKey, creditId);
+      await this.commit([await this.importRows.preparePut(mark)], (s) => ({ ...s, importRows: [...s.importRows, mark] }));
+      return mark;
+    });
+  }
+
+  editCredit(id: string, input: CreditEditInput): Promise<Credit> {
+    return this.enqueue(async () =>
+      this.saveCredit(domain.editCredit(findOrThrow(this.snapshot.credits, id), input, this.snapshot.categories)),
+    );
+  }
+
+  editInstallment(id: string, number: number, input: InstallmentEditInput): Promise<Credit> {
+    return this.enqueue(async () => this.saveCredit(domain.editInstallment(findOrThrow(this.snapshot.credits, id), number, input)));
+  }
+
+  /** Paga un grupo de cuotas con un gasto nuevo (D4 y D6): el gasto y el crédito, juntos. */
+  payInstallments(id: string, numbers: readonly number[], input: PayInput): Promise<CreditPaymentResult> {
+    return this.enqueue(async () => {
+      const paid = domain.payInstallments(findOrThrow(this.snapshot.credits, id), numbers, input, newId(), this.snapshot);
+      return this.saveCreditPayment(paid, 'create');
+    });
+  }
+
+  /** "Ya está cargado" (D5): la cuota se vincula a un gasto que ya existe, que pasa a llevar la marca del crédito. */
+  linkInstallment(id: string, number: number, transactionId: string): Promise<CreditPaymentResult> {
+    return this.enqueue(async () => {
+      const tx = findOrThrow(this.snapshot.transactions, transactionId);
+      const paid = domain.linkInstallment(findOrThrow(this.snapshot.credits, id), number, tx, this.snapshot.categories);
+      return this.saveCreditPayment(paid, 'update');
+    });
+  }
+
+  /** "Marcar sin movimiento" (D5). */
+  markInstallmentPaid(id: string, number: number, date: string): Promise<Credit> {
+    return this.enqueue(async () =>
+      this.saveCredit(domain.markInstallmentPaid(findOrThrow(this.snapshot.credits, id), number, date)),
+    );
+  }
+
+  /**
+   * "Deshacer el pago" (D6): la cuota (y su grupo) vuelve a sin pagar. Si la app creó el gasto, se borra (con sus
+   * marcas del import, como `deleteTransaction`); si estaba vinculado, solo pierde la marca del crédito.
+   */
+  unpayInstallment(id: string, number: number): Promise<Credit> {
+    return this.enqueue(async () => {
+      const result = domain.unpayInstallment(findOrThrow(this.snapshot.credits, id), number);
+      const credit = result.credit;
+      const txRef = result.transaction;
+      const tx = txRef === null ? undefined : this.snapshot.transactions.find((item) => item.id === txRef.id);
+      if (txRef === null || tx === undefined) return this.saveCredit(credit);
+      if (!txRef.linked) {
+        const ops = [...(await this.deleteTransactionOps(tx.id)), await this.credits.preparePut(credit)];
+        await this.commit(ops, (s) => ({
+          ...this.withoutTransaction(s, tx.id),
+          credits: replaceById(s.credits, credit),
+        }));
+        return credit;
+      }
+      const unlinked = Object.fromEntries(
+        Object.entries(tx).filter(([name]) => name !== 'creditId' && name !== 'creditInstallment'),
+      ) as Transaction;
+      const ops = [await this.transactions.preparePut(unlinked), await this.credits.preparePut(credit)];
+      await this.commit(ops, (s) => ({
+        ...s,
+        transactions: replaceById(s.transactions, unlinked),
+        credits: replaceById(s.credits, credit),
+      }));
+      return credit;
+    });
+  }
+
+  /**
+   * Borra un crédito sin pagos con gasto (`credit-has-payments` si no). Las marcas `credit` del import que
+   * apuntan a él se borran en la misma escritura: esas filas vuelven a pendientes.
+   */
+  deleteCredit(id: string): Promise<void> {
+    return this.enqueue(async () => {
+      domain.assertCanDeleteCredit(findOrThrow(this.snapshot.credits, id));
+      const marks = this.snapshot.importRows.filter((mark) => domain.isCreditMark(mark) && mark.creditId === id);
+      const markIds = new Set(marks.map((mark) => mark.id));
+      const ops = [this.credits.prepareDelete(id), ...marks.map((mark) => this.importRows.prepareDelete(mark.id))];
+      await this.commit(ops, (s) => ({
+        ...s,
+        credits: removeById(s.credits, id),
+        importRows: s.importRows.filter((mark) => !markIds.has(mark.id)),
+      }));
+    });
+  }
+
+  /** La marca `credit` de una fila de Mercado Pago. Una fila ya procesada da `already-imported`. */
+  private creditMark(key: string, creditId: string): ImportRow {
+    if (key === '' || this.snapshot.importRows.some((mark) => mark.key === key)) {
+      throw new domain.ValidationError('already-imported');
+    }
+    return { id: newId(), provider: 'mercadopago', key, decision: 'credit', creditId };
+  }
+
+  private async saveCredit(credit: Credit): Promise<Credit> {
+    const op = await this.credits.preparePut(credit);
+    await this.commit([op], (s) => ({ ...s, credits: replaceById(s.credits, credit) }));
+    return credit;
+  }
+
+  private async saveCreditPayment(paid: CreditPaymentResult, mode: 'create' | 'update'): Promise<CreditPaymentResult> {
+    const { credit, transaction } = paid;
+    const ops = [await this.transactions.preparePut(transaction), await this.credits.preparePut(credit)];
+    await this.commit(ops, (s) => ({
+      ...s,
+      transactions: mode === 'create' ? [...s.transactions, transaction] : replaceById(s.transactions, transaction),
+      credits: replaceById(s.credits, credit),
+    }));
+    return paid;
+  }
+
+  /** Borrar un movimiento: el movimiento, sus marcas del import y, si pagaba cuotas, el crédito sin esos pagos. */
+  private async deleteTransactionOps(id: string): Promise<WriteOp[]> {
+    const marks = this.snapshot.importRows.filter((mark) => domain.isLinked(mark) && mark.transactionId === id);
+    const credits = this.creditsUnpaidBy(id);
+    return [
+      this.transactions.prepareDelete(id),
+      ...marks.map((mark) => this.importRows.prepareDelete(mark.id)),
+      ...(await Promise.all(credits.map((credit) => this.credits.preparePut(credit)))),
+    ];
+  }
+
+  private withoutTransaction(s: VaultSnapshot, id: string): VaultSnapshot {
+    const changed = new Map(this.creditsUnpaidBy(id).map((credit) => [credit.id, credit]));
+    return {
+      ...s,
+      transactions: removeById(s.transactions, id),
+      importRows: s.importRows.filter((mark) => !(domain.isLinked(mark) && mark.transactionId === id)),
+      credits: s.credits.map((credit) => changed.get(credit.id) ?? credit),
+    };
+  }
+
+  /** Los créditos con cuotas pagadas por ese movimiento, ya sin esos pagos. */
+  private creditsUnpaidBy(transactionId: string): Credit[] {
+    return this.snapshot.credits.flatMap((credit) => {
+      const next = domain.unpayTransaction(credit, transactionId);
+      return next === credit ? [] : [next];
     });
   }
 

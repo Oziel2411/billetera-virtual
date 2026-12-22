@@ -14,6 +14,7 @@ export const EMPTY_SNAPSHOT: VaultSnapshot = {
   recurringRules: [],
   goals: [],
   budgets: [],
+  credits: [],
   lastBackupOn: null,
   dueNoticeDays: DEFAULT_DUE_NOTICE_DAYS,
 };

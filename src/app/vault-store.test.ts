@@ -377,7 +377,7 @@ describe('VaultStore: tarjetas, cuotas, pagos y versiones de datos', () => {
     expect(byId(other.getSnapshot())).toStrictEqual(byId(store.getSnapshot()));
   }
 
-  it('una bóveda nueva siembra la versión actual (10) y los mismos 19 registros', async () => {
+  it('una bóveda nueva siembra la versión actual (11) y los mismos 19 registros', async () => {
     const { adapter } = freshDb();
     const store = new VaultStore(adapter, key);
     await store.load();
@@ -387,8 +387,9 @@ describe('VaultStore: tarjetas, cuotas, pagos y versiones de datos', () => {
     expect(store.getSnapshot().recurringRules).toStrictEqual([]);
     expect(store.getSnapshot().goals).toStrictEqual([]);
     expect(store.getSnapshot().budgets).toStrictEqual([]);
-    expect(DATA_VERSION).toBe(10);
-    expect((await readSettings(adapter))['dataVersion']).toBe(10);
+    expect(store.getSnapshot().credits).toStrictEqual([]);
+    expect(DATA_VERSION).toBe(11);
+    expect((await readSettings(adapter))['dataVersion']).toBe(11);
   });
 
   it('ida y vuelta: crear, renombrar, cambiar días, archivar y borrar tarjetas', async () => {

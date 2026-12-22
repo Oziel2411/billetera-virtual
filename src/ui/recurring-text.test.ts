@@ -19,6 +19,7 @@ const snapshot: VaultSnapshot = {
   recurringRules: [],
   goals: [],
   budgets: [],
+  credits: [],
   lastBackupOn: null,
   dueNoticeDays: 5,
 };

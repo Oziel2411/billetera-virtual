@@ -740,9 +740,61 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().budgets).toStrictEqual([handBudget]);
   });
 
-  it('v11 → UnsupportedDataVersionError', async () => {
+  // F11: un crédito de 2 cuotas, una pagada con un gasto y otra sin movimiento. Datos inventados.
+  const handCreditId = '99999999-0000-4000-8000-000000000911';
+  const handCreditTx = {
+    id: '99999999-0000-4000-8000-000000000912',
+    date: '2027-01-15',
+    amountMinor: 300_000,
+    currency: 'ARS',
+    categoryId: DEFAULT_CATEGORIES[0]?.id ?? '',
+    note: 'Cuota 1 de 2 · Ejemplo',
+    source: { kind: 'account', accountId: DEFAULT_ACCOUNTS[1]?.id ?? '' },
+    creditId: handCreditId,
+    creditInstallment: 1,
+  };
+  const handCredit = {
+    id: handCreditId,
+    provider: 'Mercado Crédito',
+    description: 'Ejemplo',
+    categoryId: DEFAULT_CATEGORIES[0]?.id ?? '',
+    currency: 'ARS',
+    purchaseDate: '2026-12-15',
+    installments: [
+      { number: 1, due: '2027-01-15', amountMinor: 300_000, payment: { kind: 'transaction', date: '2027-01-15', transactionId: handCreditTx.id } },
+      { number: 2, due: '2027-02-15', amountMinor: 300_000, payment: { kind: 'none', date: '2027-02-15' } },
+    ],
+  };
+  const v10Base = { ...v9Base, budgets: [] };
+
+  it('un payload v10 con créditos → CorruptBackupError (la colección empieza en la v11)', async () => {
+    const text = await sealHand(handPayload(10, { ...v10Base, credits: [handCredit] }));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('un payload v11 sin credits → CorruptBackupError (es obligatoria desde la v11)', async () => {
+    const text = await sealHand(handPayload(11, v10Base));
+    await expectRejectedAndUntouched((dest) => attempt(text, dest), CorruptBackupError);
+  });
+
+  it('v11 armado a mano, con un crédito con dos cuotas pagadas → se restaura igual', async () => {
+    const staged = await stageBackupWithKey(
+      await sealHand(handPayload(11, { ...v10Base, transactions: [handCreditTx], credits: [handCredit] })),
+      key,
+    );
+    const { store } = await restoreFresh(staged);
+    expect(store.getSnapshot().credits).toStrictEqual([handCredit]);
+    expect(store.getSnapshot().transactions).toStrictEqual([handCreditTx]);
+  });
+
+  it('v11 con un enlace roto (el gasto de la cuota no está) → no se restaura', async () => {
+    const text = await sealHand(handPayload(11, { ...v10Base, credits: [handCredit] }));
+    await expect(attempt(text, freshDb().adapter)).rejects.toThrow();
+  });
+
+  it('v12 → UnsupportedDataVersionError', async () => {
     const text = await sealHand(
-      handPayload(11, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [], budgets: [] }),
+      handPayload(12, { cards: [], transactions: [], cardPayments: [], importRows: [], recurringRules: [], goals: [], budgets: [], credits: [] }),
     );
     await expectRejectedAndUntouched((dest) => attempt(text, dest), UnsupportedDataVersionError);
   });
@@ -1110,7 +1162,7 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().importRows).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(10);
+      expect(DATA_VERSION).toBe(11);
     });
   }
 
@@ -1144,7 +1196,7 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().budgets).toStrictEqual([]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(10);
+      expect(DATA_VERSION).toBe(11);
     });
   }
 
@@ -1178,7 +1230,42 @@ describe('R2c: formato 1 y formato 2', () => {
       await reopened.load();
       expect(reopened.getSnapshot().cards[0]?.overrides).toStrictEqual([{ period: '2026-11', closing: '2026-11-26', due: '2026-12-04' }]);
       expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
-      expect(DATA_VERSION).toBe(10);
+      expect(DATA_VERSION).toBe(11);
+    });
+  }
+
+  for (const format of [1, 2] as const) {
+    it(`formato ${String(format)} con un payload v10 (sin créditos, F11) se restaura y migra a la 11`, async () => {
+      const payload = {
+        kind: 'billetera-backup-payload',
+        dataVersion: 10,
+        exportedOn: '2026-12-21',
+        collections: {
+          settings: [{ id: SETTINGS_ID, dataVersion: 10 }],
+          accounts: DEFAULT_ACCOUNTS,
+          categories: DEFAULT_CATEGORIES,
+          cards: [],
+          transactions: [],
+          cardPayments: [],
+          importRows: [],
+          recurringRules: [],
+          goals: [],
+          budgets: [],
+        },
+        pad: '',
+      };
+      const sealed = await sealHand(payload);
+      const text = format === 1 ? await asFormat1(sealed) : sealed;
+      const staged = await stageBackup(new File([text], 'b.json'), PASSPHRASE);
+      expect(staged.summary.dataVersion).toBe(10);
+      const { adapter, name } = freshDb();
+      await restoreVault(adapter, staged, ALLOWED, { replaceExisting: false });
+      const dek = await unlockVault(reopen(name), PASSPHRASE);
+      const reopened = new VaultStore(reopen(name), dek);
+      await reopened.load();
+      expect(reopened.getSnapshot().credits).toStrictEqual([]);
+      expect((await reopened.exportData()).settings.dataVersion).toBe(DATA_VERSION);
+      expect(DATA_VERSION).toBe(11);
     });
   }
 
