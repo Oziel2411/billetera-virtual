@@ -194,3 +194,46 @@ export {
 } from './budget';
 export type { Budget, BudgetAlert, BudgetInput, BudgetLevel, BudgetLimit, BudgetLine, BudgetScope } from './budget';
 export { MP_REPORT_CURRENCY, MP_REPORT_HEADER_V2 } from './mp-report';
+export { isCreditMark } from './import-row';
+export {
+  CREDIT_MATCH_DAYS,
+  DEFAULT_CREDIT_PROVIDER,
+  MAX_CREDIT_INSTALLMENTS,
+  MAX_PURCHASE_BACK_YEARS,
+  MP_ACCOUNT_ID,
+  assertCanDeleteCredit,
+  createCredit,
+  creditLabel,
+  creditStatus,
+  creditsMatchingPurchase,
+  creditsUseCategory,
+  defaultPaymentAccount,
+  editCredit,
+  editInstallment,
+  expensesLikePurchase,
+  financialCost,
+  installmentNote,
+  linkCandidates,
+  linkInstallment,
+  markInstallmentPaid,
+  paidSaving,
+  parseCredit,
+  payInstallments,
+  scheduleFrom,
+  unpayInstallment,
+  unpayTransaction,
+} from './credit';
+export type {
+  Credit,
+  CreditAmountInput,
+  CreditEditInput,
+  CreditInput,
+  CreditInstallment,
+  CreditStatus,
+  FinancialCost,
+  InstallmentEditInput,
+  InstallmentPayment,
+  PaidCredit,
+  PayInput,
+  UnpaidCredit,
+} from './credit';

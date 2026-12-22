@@ -29,7 +29,10 @@ export type ValidationCode =
   | 'archived-goal'
   | 'invalid-budget'
   | 'duplicate-budget'
-  | 'budget-full';
+  | 'budget-full'
+  | 'invalid-credit'
+  | 'installment-paid'
+  | 'credit-has-payments';
 
 /** Error de una regla de negocio sobre datos que ingresa el usuario. El mensaje es fijo: no incluye datos. */
 export class ValidationError extends Error {

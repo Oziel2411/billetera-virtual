@@ -9,8 +9,9 @@ export type ImportProvider = (typeof IMPORT_PROVIDERS)[number];
  * - `matched`: "Ya lo cargué": se vinculó a un movimiento cargado a mano.
  * - `ignored`: no se creó nada (por ejemplo, una transferencia entre cuentas propias).
  * - `refunded`: una compra anulada con su reintegro, o un gasto anulado por su reintegro.
+ * - `credit`: la compra con Mercado Crédito de la fila se cargó como crédito, o se vinculó a uno (F11, D9). Desde `dataVersion` 11.
  */
-export const IMPORT_DECISIONS = ['imported', 'matched', 'ignored', 'refunded'] as const;
+export const IMPORT_DECISIONS = ['imported', 'matched', 'ignored', 'refunded', 'credit'] as const;
 export type ImportDecision = (typeof IMPORT_DECISIONS)[number];
 
 export interface ImportRow {
@@ -19,13 +20,20 @@ export interface ImportRow {
   /** La clave de la fila (`MpRow.key`). */
   readonly key: string;
   readonly decision: ImportDecision;
-  /** Obligatorio con `imported` y `matched`; no existe con `ignored` ni `refunded`. */
+  /** Obligatorio con `imported` y `matched`; no existe con las demás. */
   readonly transactionId?: string;
+  /** Obligatorio con `credit`; no existe con las demás. */
+  readonly creditId?: string;
 }
 
 /** Tiene movimiento vinculado. */
 export function isLinked(row: ImportRow): row is ImportRow & { readonly transactionId: string } {
   return row.decision === 'imported' || row.decision === 'matched';
+}
+
+/** La fila se cargó como crédito o se vinculó a uno (D9). */
+export function isCreditMark(row: ImportRow): row is ImportRow & { readonly creditId: string } {
+  return row.decision === 'credit';
 }
 
 /** Valida la forma de un registro guardado. Preserva las claves desconocidas. */
@@ -39,6 +47,13 @@ export function parseImportRow(value: unknown): ImportRow {
     decision: readOneOf(value, 'importRow', 'decision', IMPORT_DECISIONS),
   };
   if (base.key === '') throw new InvalidEntityError('importRow', 'key');
+  if (base.decision === 'credit') {
+    if (Object.hasOwn(value, 'transactionId')) throw new InvalidEntityError('importRow', 'transactionId');
+    const creditId = readString(value, 'importRow', 'creditId');
+    if (creditId === '') throw new InvalidEntityError('importRow', 'creditId');
+    return { ...base, creditId };
+  }
+  if (Object.hasOwn(value, 'creditId')) throw new InvalidEntityError('importRow', 'creditId');
   const linked = base.decision === 'imported' || base.decision === 'matched';
   if (!linked) {
     if (Object.hasOwn(value, 'transactionId')) throw new InvalidEntityError('importRow', 'transactionId');

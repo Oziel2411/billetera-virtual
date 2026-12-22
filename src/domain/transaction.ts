@@ -34,6 +34,10 @@ export interface Transaction {
   readonly source: TransactionSource;
   /** La regla recurrente que lo cargó (F5). Opcional: los movimientos comunes no lo tienen. */
   readonly recurringRuleId?: string;
+  /** El crédito cuya cuota paga (F11, D4). Va junto con `creditInstallment`. */
+  readonly creditId?: string;
+  /** El número de la (primera) cuota que paga, 1..72. Va junto con `creditId`. */
+  readonly creditInstallment?: number;
 }
 
 export interface TransactionInput {
@@ -86,6 +90,12 @@ export function parseTransaction(value: unknown): Transaction {
     if (readString(value, 'transaction', 'recurringRuleId') === '') {
       throw new InvalidEntityError('transaction', 'recurringRuleId');
     }
+  }
+  const hasCredit = Object.hasOwn(value, 'creditId');
+  if (hasCredit !== Object.hasOwn(value, 'creditInstallment')) throw new InvalidEntityError('transaction', 'creditId');
+  if (hasCredit) {
+    if (readString(value, 'transaction', 'creditId') === '') throw new InvalidEntityError('transaction', 'creditId');
+    readSafeInt(value, 'transaction', 'creditInstallment', { min: 1, max: MAX_INSTALLMENTS });
   }
   return {
     ...value,

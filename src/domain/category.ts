@@ -1,4 +1,6 @@
 import type { Budget } from './budget';
+import { creditsUseCategory } from './credit';
+import type { Credit } from './credit';
 import { rulesUse } from './recurring';
 import type { RecurringRule } from './recurring';
 import { ValidationError } from './errors';
@@ -90,10 +92,12 @@ export function assertCanDeleteCategory(
   transactions: readonly Transaction[],
   rules: readonly RecurringRule[] = [],
   budgets: readonly Budget[] = [],
+  credits: readonly Credit[] = [],
 ): void {
   if (transactions.some((tx) => tx.categoryId === id)) throw new ValidationError('in-use');
   if (rulesUse(rules, (t) => t.categoryId === id)) throw new ValidationError('in-use');
   if (budgets.some((budget) => budget.scope.kind === 'category' && budget.scope.categoryId === id)) {
     throw new ValidationError('in-use');
   }
+  if (creditsUseCategory(credits, id)) throw new ValidationError('in-use');
 }

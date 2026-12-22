@@ -19,7 +19,8 @@
 >
 > Estado al 21/12/2026:
 > - **Base:** `main` en `984c76f` (F0 a F10, R1 a R4 y la pantalla de Tarjetas), con `DATA_VERSION` 10.
-> - **Decisiones:** las 17, **para aprobar** (§1). La D17 se sumó el 22/12.
+> - **Decisiones:** las 17, **aprobadas por el usuario** el 22/12 ("Sí, las apruebo"), tal como están (§1).
+> - **Implementado** en la rama `claude/f11-vencimientos-creditos-2d8f25`: D17 y B1 (dominio de créditos). Los desvíos están en el §10.
 > - **Verificaciones:** contestadas el 21/12 V1 y V3 a V8. El 22/12 se contestaron V9 y V10 (la compra con Mercado Crédito aparece en el CSV como una entrada `consumer_credits`, y son compras del usuario), V2 en parte, y se abrió V11 (§0). Con las respuestas cambiaron D1, D3, D4, D6, D9, D10, D12, D13, D14 y D15, y se sumó D17 (ver los "Cambios" al final del §0).
 
 ---
@@ -433,3 +434,28 @@ Con una bóveda propia de prueba, en dev con `VITE_ALLOW_BROWSER=true`, en un pu
 - B2 y B3 van después de que A esté integrada, y entre sí en paralelo con las firmas fijas.
 
 Como el total es mediano (unas 2.000 líneas con tests), también la puede hacer entera una sola sesión, en orden A → B1 → B2 → B3, publicando F11a antes de seguir. Lo decide la sesión líder.
+
+---
+
+## 10. Implementación: desvíos y verificación
+
+### D17 (commit propio)
+- `MpRow` suma `paymentMethodDetail`, y el fixture suma `mpLineV2` y `mpReportTextV2`.
+- La moneda se revisa **antes** de descartar las filas en 0: una fila en 0 con otra moneda también rechaza el archivo.
+- `ARS` tiene que estar en mayúsculas.
+- El mensaje de `unsupported-currency` no muestra la moneda leída, porque el error nunca lleva el contenido de la línea.
+- **Comprobado en local contra los dos CSV reales de `Reportes/`, sin commitear nada:** el viejo da 44 filas y el nuevo 96, de las cuales 3 son entradas `consumer_credits`. Las 44 claves del viejo están en el nuevo.
+
+### B1 (dominio de créditos)
+1. **`error-messages.ts` e `import-text.ts` se tocan en B1:** los dos tienen `Record`s exhaustivos de `ValidationCode` y de `ImportDecision`, y sin las entradas nuevas no compila. Son tres mensajes y la etiqueta "Cargada como crédito", al final de cada lista.
+2. **`MP_ACCOUNT_ID` vive en `credit.ts`**, no en `defaults.ts`. El import (F9) sigue con su propia constante hasta B3, que lo pasa a usar la del dominio.
+3. **El pago guarda `linked: true`** cuando la cuota se vinculó a un gasto que ya existía ("Ya está cargado"). Al deshacer el pago:
+   - si la app creó el gasto, se borra;
+   - si estaba vinculado, solo se le quita la marca del crédito y queda como gasto común.
+   El plan decía "se borra" para los dos casos, y borrar un gasto importado perdería un dato del usuario.
+4. **`linkInstallment` devuelve el gasto con `creditId`.** B2 tiene que escribir en el mismo `commit` el crédito y el movimiento.
+5. **`payInstallments` arma el gasto en el dominio** (`createTransaction`, con la nota "Cuota 3 de 12 · …"). Si la categoría del crédito se archivó después, el gasto igual se crea con ella.
+6. **`CreditInput.amount`** es `{ kind: 'installment' | 'total', amountMinor }`, en lugar de dos campos.
+7. **La fecha de compra** puede ser de hasta 10 años atrás, contados por mes. El total de un crédito no puede pasar de `MAX_AMOUNT_MINOR`.
+8. **`IMPORT_DECISIONS` ya acepta `credit`,** pero el invariante de `load()` para versiones viejas es de B2. **B1 no se publica sin B2.**
+9. Nada de B1 toca `vault-store.ts`.

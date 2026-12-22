@@ -30,6 +30,7 @@ const DECISION_LABELS: Record<ImportDecision, string> = {
   matched: 'Ya estaba cargada',
   ignored: 'Ignorada',
   refunded: 'Anulada',
+  credit: 'Cargada como crédito',
 };
 
 export function decisionLabel(decision: ImportDecision): string {

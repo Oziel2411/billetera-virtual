@@ -76,6 +76,9 @@ const VALIDATION_MESSAGES: Record<ValidationCode, string> = {
   'invalid-budget': 'Elegí una categoría de gasto.',
   'duplicate-budget': 'Esa categoría ya tiene tope en esa moneda.',
   'budget-full': 'Ese presupuesto ya no admite más cambios de monto.',
+  'invalid-credit': 'Revisá las fechas y la cantidad de cuotas.',
+  'installment-paid': 'Esa cuota ya está pagada.',
+  'credit-has-payments': 'Primero deshacé los pagos de este crédito.',
 };
 
 /** Errores de datos y de dominio/parsers: ninguno cae en el mensaje genérico. */
@@ -317,6 +320,9 @@ function validationMessage(code: ValidationCode, action: TransactionAction): str
     case 'invalid-budget':
     case 'duplicate-budget':
     case 'budget-full':
+    case 'invalid-credit':
+    case 'installment-paid':
+    case 'credit-has-payments':
       return OTHER_MESSAGES[action];
     default: {
       const _exhaustive: never = code;
