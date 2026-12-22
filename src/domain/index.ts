@@ -47,7 +47,7 @@ export { ImportFormatError, MAX_MP_REPORT_BYTES, MP_REPORT_HEADER, parseMpReport
 export type { ImportFormatReason, MpDirection, MpReport, MpRow } from './mp-report';
 export { IMPORT_DECISIONS, IMPORT_PROVIDERS, isLinked, keyParts, parseImportRow } from './import-row';
 export type { ImportDecision, ImportProvider, ImportRow } from './import-row';
-export { classifyRows, linkedTransactionIds, looksLikeYield, matchCandidates } from './reconcile';
+export { CONSUMER_CREDITS, classifyRows, isConsumerCredit, linkedTransactionIds, looksLikeYield, matchCandidates } from './reconcile';
 export type { ClassifiedRows, PendingRow, ProcessedRow } from './reconcile';
 export { CurrencyMismatchError, ValidationError } from './errors';
 export type { ValidationCode } from './errors';

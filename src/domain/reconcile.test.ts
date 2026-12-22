@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRows, linkedTransactionIds, matchCandidates, parseLocalDate, parseMpReport } from './index';
+import { classifyRows, isConsumerCredit, linkedTransactionIds, matchCandidates, parseLocalDate, parseMpReport } from './index';
 import type { Category, ImportRow, MpRow, Transaction, TransactionSource } from './index';
-import { SAMPLE_REPORT, mpReportText } from './mp-report.fixture';
+import { SAMPLE_REPORT, mpReportText, mpReportTextV2 } from './mp-report.fixture';
 
 const SUPER: Category = { id: 'c-super', name: 'Supermercado', icon: '🛒', kind: 'expense', archived: false };
 const SUELDO: Category = { id: 'c-sueldo', name: 'Sueldo', icon: '💼', kind: 'income', archived: false };
@@ -140,5 +140,33 @@ describe('matchCandidates', () => {
       { id: '4', provider: 'mercadopago', key: 'd', decision: 'refunded' },
     ];
     expect([...linkedTransactionIds(marks)].sort()).toStrictEqual(['t1', 't2']);
+  });
+});
+
+describe('isConsumerCredit (D9 de docs/PLAN-F11.md)', () => {
+  const at = '2026-12-10T10:00:00.000-04:00';
+  const rows = parseMpReport(
+    mpReportTextV2([
+      { id: '920000000001', method: 'digital_currency', detail: 'consumer_credits', amount: '3000.00', at },
+      { id: '920000000002', method: 'digital_currency', detail: 'consumer_credits', amount: '-3000.00', at },
+      { id: '920000000003', method: 'digital_currency', detail: 'consumer_credits', type: 'REFUND', amount: '3000.00', at },
+      { id: '920000000004', method: 'digital_currency', amount: '3000.00', at },
+    ]),
+  ).rows;
+
+  it('solo una entrada SETTLEMENT con consumer_credits es una compra con crédito', () => {
+    expect(rows.map((row) => isConsumerCredit(row))).toStrictEqual([true, false, false, false]);
+  });
+
+  it('el formato viejo no tiene PAYMENT_METHOD: nunca la reconoce', () => {
+    const [old] = parseMpReport(mpReportText([{ id: '920000000005', method: 'digital_currency', amount: '3000.00', at }])).rows;
+    expect(old !== undefined && isConsumerCredit(old)).toBe(false);
+  });
+
+  it('queda pendiente: no es un rendimiento ni sugiere ingresos ya cargados desde la pantalla', () => {
+    const report = parseMpReport(mpReportTextV2([{ id: '920000000001', method: 'digital_currency', detail: 'consumer_credits', amount: '3000.00', at }]));
+    const result = classifyRows(report, []);
+    expect(result.yields).toStrictEqual([]);
+    expect(result.pending.map((item) => item.row.sourceId)).toStrictEqual(['920000000001']);
   });
 });

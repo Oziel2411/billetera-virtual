@@ -7,6 +7,7 @@ import {
   classifyRows,
   formatDayLabel,
   formatMoney,
+  isConsumerCredit,
   linkedTransactionIds,
   matchCandidates,
 } from '../domain';
@@ -218,6 +219,8 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
     for (const item of pending) {
       const choice = choices.get(item.row.key);
       if (choice === undefined) continue;
+      // Una compra con Mercado Crédito no es un ingreso (D9 de docs/PLAN-F11.md): solo se puede ignorar.
+      if (isConsumerCredit(item.row) && choice.kind !== 'ignore') continue;
       switch (choice.kind) {
         case 'category':
           decisions.push({
@@ -466,9 +469,10 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                     {group.items.map((item) => {
                       const { row, refundOf } = item;
                       const choice = choices.get(row.key);
+                      const consumerCredit = isConsumerCredit(row);
                       const categories = row.direction === 'out' ? expenseCategories : incomeCategories;
                       const candidates =
-                        refundOf === null
+                        refundOf === null && !consumerCredit
                           ? matchCandidates(row, snapshot.transactions, snapshot.categories, linkedFor(row.key))
                           : [];
                       const purchase =
@@ -532,22 +536,24 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                           ))}
 
                           <div className="import-row-actions">
-                            <select
-                              aria-label={`Categoría de la fila de las ${row.time}`}
-                              value={choice?.kind === 'category' ? choice.categoryId : ''}
-                              disabled={busy}
-                              onChange={(event) => {
-                                const categoryId = event.target.value;
-                                choose(row, categoryId === '' ? null : { kind: 'category', categoryId });
-                              }}
-                            >
-                              <option value="">Categoría…</option>
-                              {categories.map((category) => (
-                                <option key={category.id} value={category.id}>
-                                  {categoryLabel(category)}
-                                </option>
-                              ))}
-                            </select>
+                            {!consumerCredit && (
+                              <select
+                                aria-label={`Categoría de la fila de las ${row.time}`}
+                                value={choice?.kind === 'category' ? choice.categoryId : ''}
+                                disabled={busy}
+                                onChange={(event) => {
+                                  const categoryId = event.target.value;
+                                  choose(row, categoryId === '' ? null : { kind: 'category', categoryId });
+                                }}
+                              >
+                                <option value="">Categoría…</option>
+                                {categories.map((category) => (
+                                  <option key={category.id} value={category.id}>
+                                    {categoryLabel(category)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                             <button
                               type="button"
                               className="chip"

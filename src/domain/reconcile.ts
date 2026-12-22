@@ -37,6 +37,17 @@ export function looksLikeYield(row: MpRow): boolean {
   return row.direction === 'in' && row.type === SETTLEMENT && row.paymentMethod === '' && row.subUnit === '';
 }
 
+/** `PAYMENT_METHOD` de una compra con Mercado Crédito, en el formato nuevo del CSV (docs/PLAN-F11.md, V9 y D17). */
+export const CONSUMER_CREDITS = 'consumer_credits';
+
+/**
+ * Una compra con Mercado Crédito: una entrada `SETTLEMENT` con `PAYMENT_METHOD=consumer_credits` (V9). No es un
+ * ingreso (D9): no se carga con categoría ni se vincula a un movimiento; solo se puede ignorar.
+ */
+export function isConsumerCredit(row: MpRow): boolean {
+  return row.direction === 'in' && row.type === SETTLEMENT && row.paymentMethodDetail === CONSUMER_CREDITS;
+}
+
 function newestFirst(a: MpRow, b: MpRow): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
   if (a.time !== b.time) return a.time < b.time ? 1 : -1;
