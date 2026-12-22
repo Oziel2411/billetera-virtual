@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseMpReport } from '../domain';
 import type { MpRow } from '../domain';
-import { mpReportText } from '../domain/mp-report.fixture';
-import { decisionLabel, plural, rowHint } from './import-text';
+import { mpReportText, mpReportTextV2 } from '../domain/mp-report.fixture';
+import { CONSUMER_CREDIT_HINT, decisionLabel, plural, rowHint } from './import-text';
 
 function row(options: { method?: string; type?: string; amount?: string; subUnit?: string }): MpRow {
   const parsed = parseMpReport(
@@ -33,5 +33,31 @@ describe('textos', () => {
     expect(decisionLabel('matched')).toBe('Ya estaba cargada');
     expect(plural(1, 'fila', 'filas')).toBe('1 fila');
     expect(plural(3, 'fila', 'filas')).toBe('3 filas');
+  });
+});
+
+describe('rowHint de una compra con Mercado Crédito (D9 de docs/PLAN-F11.md)', () => {
+  it('dice que no es un ingreso y muestra los valores crudos', () => {
+    const [credit] = parseMpReport(
+      mpReportTextV2([
+        { id: '920000000010', method: 'digital_currency', detail: 'consumer_credits', amount: '3000.00', at: '2026-12-10T10:00:00.000-04:00' },
+      ]),
+    ).rows;
+    if (credit === undefined) throw new Error('sin fila');
+    expect(rowHint(credit)).toBe(`${CONSUMER_CREDIT_HINT} (digital_currency · consumer_credits)`);
+  });
+
+  it('en el formato nuevo, un valor repetido en PAYMENT_METHOD se muestra una vez', () => {
+    const [transfer] = parseMpReport(
+      mpReportTextV2([
+        { id: '920000000011', method: 'bank_transfer', detail: 'bank_transfer', amount: '20000.00', at: '2026-12-10T10:00:00.000-04:00' },
+      ]),
+    ).rows;
+    if (transfer === undefined) throw new Error('sin fila');
+    expect(rowHint(transfer)).toBe('Transferencia desde un banco (bank_transfer)');
+  });
+
+  it('una entrada digital_currency sin consumer_credits sigue siendo una entrada de dinero', () => {
+    expect(rowHint(row({ method: 'digital_currency', amount: '1.00' }))).toBe('Entrada de dinero (digital_currency)');
   });
 });
