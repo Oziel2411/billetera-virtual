@@ -1301,6 +1301,10 @@ export class VaultStore {
   linkImportToCredit(importKey: string, creditId: string): Promise<ImportRow> {
     return this.enqueue(async () => {
       findOrThrow(this.snapshot.credits, creditId);
+      // Un crédito es una sola compra: si ya tiene su fila del reporte, otra fila igual es otra compra.
+      if (this.snapshot.importRows.some((mark) => domain.isCreditMark(mark) && mark.creditId === creditId)) {
+        throw new domain.ValidationError('already-imported');
+      }
       const mark = this.creditMark(importKey, creditId);
       await this.commit([await this.importRows.preparePut(mark)], (s) => ({ ...s, importRows: [...s.importRows, mark] }));
       return mark;

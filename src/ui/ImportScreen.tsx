@@ -10,6 +10,7 @@ import {
   formatDayLabel,
   formatMoney,
   isConsumerCredit,
+  isCreditMark,
   linkedTransactionIds,
   matchCandidates,
 } from '../domain';
@@ -504,7 +505,10 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                         row.paymentMethodDetail === '';
                       const creditMatches =
                         consumerCredit || maybeCredit
-                          ? creditsMatchingPurchase(snapshot.credits, row.date, row.amountMinor, 'ARS')
+                          ? creditsMatchingPurchase(snapshot.credits, row.date, row.amountMinor, 'ARS').filter(
+                              // Un crédito que ya tiene su fila del reporte no es la compra de otra fila igual.
+                              (credit) => !snapshot.importRows.some((mark) => isCreditMark(mark) && mark.creditId === credit.id),
+                            )
                           : [];
                       const categories = row.direction === 'out' ? expenseCategories : incomeCategories;
                       const candidates =

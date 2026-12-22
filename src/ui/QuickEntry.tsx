@@ -18,6 +18,7 @@ import type { Draft, VaultSnapshot, VaultStore } from '../app';
 import {
   DEFAULT_CREDIT_PROVIDER,
   budgetAlert,
+  expensesLikePurchase,
   formatDayLabel,
   formatMonthLabel,
   formatMoney,
@@ -99,7 +100,8 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     [snapshot.categories, draft.kind, keep.categoryId],
   );
 
-  const previewCurrency = currencyOf(draft);
+  // Un crédito de Mercado Crédito es en pesos, sea cual sea la cuenta elegida antes.
+  const previewCurrency = creditMode ? 'ARS' : currencyOf(draft);
   const previewMinor = previewAmount(draft.amountText);
   const isCard = draft.source?.kind === 'card' || creditMode;
   const installmentAmounts = isCard ? previewInstallments(draft.amountText, draft.installmentsText) : null;
@@ -112,6 +114,17 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
       ? `${baseMoney} · ${describeInstallments(installmentAmounts, previewCurrency)}`
       : baseMoney;
   const chosenInstallments = parseInstallments(draft.installmentsText);
+  // D9: con Mercado Crédito, un gasto ya cargado por el mismo total, a ±1 día, puede ser esta misma compra.
+  const creditDuplicates =
+    creditMode && previewMinor !== null && previewMinor > 0
+      ? expensesLikePurchase(
+          draft.date ?? todayIn(new Date()),
+          [previewMinor],
+          'ARS',
+          snapshot.transactions,
+          snapshot.categories,
+        )
+      : [];
   const otherOpen =
     showOtherInstallments ||
     (chosenInstallments === null
@@ -384,6 +397,13 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
         )}
       </div>
 
+      {creditMode && creditDuplicates.length > 0 && (
+        <p className="warning credit-warning">
+          Ya tenés un gasto de {formatMoney({ amountMinor: creditDuplicates[0]?.amountMinor ?? 0, currency: 'ARS' })} del{' '}
+          {formatDayLabel(creditDuplicates[0]?.date ?? todayIn(new Date()))}. Si es esta compra, borralo en el Historial: si no,
+          se cuenta dos veces.
+        </p>
+      )}
       {creditMode && (
         <label className="field credit-first-due">
           <span>Vence la primera cuota</span>

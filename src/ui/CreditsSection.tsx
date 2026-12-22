@@ -131,6 +131,18 @@ export function CreditForm({ snapshot, store, initial, importKey, submitLabel = 
   const [error, setError] = useState<string | null>(null);
   const runner = useCreditRun();
 
+  /**
+   * Desde el import, el monto de la fila es el de la compra. Si pasás a más de 1 cuota sin haberlo tocado, deja de
+   * ser el de cada cuota: se vacía y queda como precio de contado.
+   */
+  function chooseCount(text: string): void {
+    if (initial !== undefined && text !== '1' && countText === '1' && amountText === initialText) {
+      setAmountText('');
+      if (cashText.trim() === '') setCashText(initialText);
+    }
+    setCountText(text);
+  }
+
   const categories = useMemo(() => orderCategories(snapshot.categories, 'expense'), [snapshot.categories]);
   const providers = useMemo(
     () => [...new Set([DEFAULT_CREDIT_PROVIDER, ...snapshot.credits.map((credit) => credit.provider)])],
@@ -219,7 +231,7 @@ export function CreditForm({ snapshot, store, initial, importKey, submitLabel = 
             type="button"
             className="chip"
             aria-pressed={!otherCount && count === choice}
-            onClick={() => { setOtherCount(false); setCountText(String(choice)); }}
+            onClick={() => { setOtherCount(false); chooseCount(String(choice)); }}
           >
             {choice === 1 ? '1 cuota' : String(choice)}
           </button>
@@ -236,7 +248,7 @@ export function CreditForm({ snapshot, store, initial, importKey, submitLabel = 
             placeholder="1 a 72"
             aria-label="Cantidad de cuotas del crédito"
             value={countText}
-            onChange={(event) => { setCountText(event.target.value); }}
+            onChange={(event) => { chooseCount(event.target.value); }}
           />
         )}
       </div>
@@ -537,6 +549,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   const [paying, setPaying] = useState<Paying>(null);
   const [editing, setEditing] = useState<{ readonly number: number; readonly due: string; readonly amount: string } | null>(null);
   const [editingCredit, setEditingCredit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [message, setMessage] = useState<{ readonly text: string; readonly lines: readonly string[] } | null>(null);
   const label = creditLabel(credit, snapshot.categories);
@@ -550,7 +563,15 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   async function saveInstallment(): Promise<void> {
     if (store === null || editing === null) return;
     const amount = amountOf(editing.amount);
-    if (amount === null) return;
+    if (amount === null) {
+      setEditError('Revisá el monto de la cuota.');
+      return;
+    }
+    if (!isLocalDate(editing.due)) {
+      setEditError('Revisá la fecha de la cuota.');
+      return;
+    }
+    setEditError(null);
     const ok = await runner.run(credit.id, () => store.editInstallment(credit.id, editing.number, { due: editing.due, amountMinor: amount }));
     if (ok) setEditing(null);
   }
@@ -566,6 +587,11 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   function installmentRow(item: CreditInstallment, compact: boolean) {
     const saving = item.payment?.kind === 'transaction' ? paidSaving(credit, item.payment.transactionId, snapshot.transactions) : null;
     const unpaidConfirm = item.payment === undefined && compareDates(item.due, today) <= 0;
+    // La fecha del gasto vinculado, por si se editó en el Historial después de pagar.
+    const payment = item.payment;
+    const paidTx = payment?.kind === 'transaction' ? snapshot.transactions.find((tx) => tx.id === payment.transactionId) : undefined;
+    const shown: CreditInstallment =
+      payment?.kind === 'transaction' && paidTx !== undefined ? { ...item, payment: { ...payment, date: paidTx.date } } : item;
     return (
       <li key={item.number} className="credit-installment">
         <span className="credit-installment-main">
@@ -573,7 +599,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
             {compact ? `Próxima: cuota ${String(item.number)}` : `Cuota ${String(item.number)}`} · {money(item.amountMinor, credit.currency)}
           </span>
           <span className={`status-pill ${item.payment !== undefined ? 'status-success' : unpaidConfirm ? 'status-warning' : 'status-neutral'}`}>
-            {installmentStateText(item, today)}
+            {installmentStateText(shown, today)}
           </span>
           {saving !== null && <span className="hint">{savingText(saving, credit.currency)}</span>}
         </span>
@@ -627,11 +653,16 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
                 onChange={(event) => { setEditing({ ...editing, amount: event.target.value }); }}
               />
             </label>
+            {editError !== null && (
+              <span className="error" role="alert">
+                {editError}
+              </span>
+            )}
             <span className="card-actions">
               <button type="button" disabled={runner.busy} onClick={() => { void saveInstallment(); }}>
                 Guardar
               </button>
-              <button type="button" className="secondary" onClick={() => { setEditing(null); }}>
+              <button type="button" className="secondary" onClick={() => { setEditing(null); setEditError(null); }}>
                 Cancelar
               </button>
             </span>
@@ -659,6 +690,8 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
 
       {store !== null && paying !== null && payingItem !== undefined && (
         <PayForm
+          // Cada apertura es un formulario nuevo: "Pagar varias" y una sola cuota no comparten estado.
+          key={`${String(paying.number)}-${String(paying.several)}`}
           credit={credit}
           snapshot={snapshot}
           store={store}
@@ -755,11 +788,16 @@ function CreditEdit({ credit, snapshot, runner, onSave, onClose }: CreditEditPro
   const [cashText, setCashText] = useState(
     credit.cashPriceMinor === undefined ? '' : formatAmountInput(credit.cashPriceMinor),
   );
+  const [error, setError] = useState<string | null>(null);
   const categories = useMemo(() => orderCategories(snapshot.categories, 'expense', credit.categoryId), [snapshot.categories, credit.categoryId]);
 
   async function save(): Promise<void> {
     const cash = cashText.trim() === '' ? null : amountOf(cashText);
-    if (cash === null && cashText.trim() !== '') return;
+    if (cash === null && cashText.trim() !== '') {
+      setError('Revisá el precio de contado.');
+      return;
+    }
+    setError(null);
     const ok = await onSave({ provider, description, categoryId, cashPriceMinor: cash });
     if (ok) onClose();
   }
@@ -789,6 +827,11 @@ function CreditEdit({ credit, snapshot, runner, onSave, onClose }: CreditEditPro
         <input type="text" inputMode="decimal" value={cashText} onChange={(event) => { setCashText(event.target.value); }} />
       </label>
       <p className="hint">Cambiar la categoría no cambia los gastos de las cuotas ya pagadas.</p>
+      {error !== null && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="card-actions">
         <button type="button" disabled={runner.busy} onClick={() => { void save(); }}>
           Guardar

@@ -268,6 +268,15 @@ describe('VaultStore: créditos y el import de Mercado Pago (D9)', () => {
     expect(again.processed.map((item) => item.mark.decision)).toStrictEqual(['credit']);
   });
 
+  it('dos compras iguales el mismo día: un crédito que ya tiene su fila no se vincula a otra', async () => {
+    const { store } = await openStore();
+    const first = creditRow('920000000041', '3000.00');
+    const second = creditRow('920000000042', '3000.00');
+    const credit = await store.createCredit({ ...HELADERA, count: 1, amount: { kind: 'installment', amountMinor: 300_000 } }, NOW, first.key);
+    expect(await codeOf(store.linkImportToCredit(second.key, credit.id))).toBe('already-imported');
+    expect(store.getSnapshot().importRows).toHaveLength(1);
+  });
+
   it('una fila ignorada vuelve a pendientes y después se puede cargar como crédito; una marca credit también se desmarca', async () => {
     const { store } = await openStore();
     const row = creditRow();
