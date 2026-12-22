@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { DEFAULT_DUE_NOTICE_DAYS } from '../domain';
 import { useSession } from './session';
 import type { VaultSnapshot, VaultStore } from './vault-store';
 
@@ -14,6 +15,7 @@ export const EMPTY_SNAPSHOT: VaultSnapshot = {
   goals: [],
   budgets: [],
   lastBackupOn: null,
+  dueNoticeDays: DEFAULT_DUE_NOTICE_DAYS,
 };
 const getEmpty = (): VaultSnapshot => EMPTY_SNAPSHOT;
 

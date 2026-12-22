@@ -34,6 +34,7 @@ import type {
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
 import { minimumAmounts } from './statement-text';
+import { DuesList, dueTargetId } from './DuesList';
 import { STATUS_LABELS, periodToPay, statementStatus } from './card-overview';
 import type { StatementStatus, StatementSummary } from './card-overview';
 
@@ -81,6 +82,8 @@ interface CardsScreenProps {
   readonly store: VaultStore | null;
   /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
   readonly onBack?: () => void;
+  /** Abre Recurrentes desde un vencimiento (F11). */
+  readonly onOpenRecurring?: () => void;
 }
 
 /** Un día de 1 o 2 dígitos; cualquier otra cosa da NaN y el dominio responde `invalid-day`. */
@@ -823,7 +826,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   }
 
   return (
-    <section className="card-panel">
+    <section className="card-panel" id={dueTargetId('card', card.id)} tabIndex={-1}>
       <h2>
         <IconBadge name="credit-card" /> {card.name}
       </h2>
@@ -972,7 +975,7 @@ function NewCardForm({ store, guard }: { readonly store: VaultStore; readonly gu
   );
 }
 
-export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
+export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsScreenProps) {
   const guard = useGuardedRun();
   const cards = useMemo(() => orderCards(snapshot.cards), [snapshot.cards]);
 
@@ -992,6 +995,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
         )}
         <h1>Tarjetas</h1>
       </header>
+      <DuesList snapshot={snapshot} interactive={store !== null} onOpenRecurring={onOpenRecurring} />
       {cards.length === 0 && <p className="hint">Todavía no cargaste ninguna tarjeta.</p>}
       {cards.map((card) => (
         <CardPanel

@@ -119,6 +119,16 @@ export {
   withAmount,
 } from './recurring';
 export type { Occurrence, RecurringFrequency, RecurringRule, RecurringSchedule, RecurringTemplate, RuleInput } from './recurring';
+export {
+  DEFAULT_DUE_NOTICE_DAYS,
+  DUES_HORIZON_DAYS,
+  DUE_NOTICE_OPTIONS,
+  duesBanner,
+  owes,
+  statementStatus,
+  upcomingDues,
+} from './dues';
+export type { DueItem, DueKind, DueState, DuesCount, DuesInput, StatementStatus, StatementSummary } from './dues';
 export { parseTransactionSource } from './transaction';
 export { committedAfter, committedCurrencies, compareMonths } from './stats';
 export type { CategoryChange, Change, Committed, CommittedMonth, CurrencyComparison, MonthComparison } from './stats';

@@ -5,6 +5,7 @@ import { BackupScreen } from './BackupScreen';
 import { BudgetBanner } from './BudgetBanner';
 import { BudgetsScreen } from './BudgetsScreen';
 import { CardsScreen } from './CardsScreen';
+import { DuesBanner } from './DuesBanner';
 import { GoalsScreen } from './GoalsScreen';
 import { HistoryScreen } from './HistoryScreen';
 import { ImportScreen } from './ImportScreen';
@@ -121,6 +122,15 @@ export function HomeScreen() {
         )}
         {/* F5: lo vencido de las reglas, arriba (docs/PLAN-F5.md, decisión 7). Sin menú nuevo. */}
         {!staged && <RecurringDue snapshot={snapshot} store={store} />}
+        {/* F11: lo vencido y lo que vence pronto, antes que Presupuestos (docs/PLAN-F11.md, D13). */}
+        {!staged && (
+          <DuesBanner
+            snapshot={snapshot}
+            onOpen={() => {
+              go('cards');
+            }}
+          />
+        )}
         {/* F10: aviso si algún presupuesto del mes está cerca o pasado (docs/PLAN-F10.md, decisión 9). */}
         {!staged && (
           <BudgetBanner
@@ -168,11 +178,19 @@ export function HomeScreen() {
 
       {module === 'history' && <HistoryScreen snapshot={snapshot} store={store} />}
       {module === 'summary' && <SummaryScreen snapshot={snapshot} />}
-      {module === 'cards' && <CardsScreen snapshot={snapshot} store={store} />}
+      {module === 'cards' && (
+        <CardsScreen
+          snapshot={snapshot}
+          store={store}
+          onOpenRecurring={() => {
+            go('recurring');
+          }}
+        />
+      )}
       {module === 'backup' && <BackupScreen snapshot={snapshot} />}
       {/* Como Cargar, queda montada y oculta: lo que estabas resolviendo no se pierde al mirar otra pestaña. */}
       <ImportScreen snapshot={snapshot} store={store} hidden={module !== 'import'} />
-      {module === 'settings' && <SettingsScreen />}
+      {module === 'settings' && <SettingsScreen snapshot={snapshot} store={store} />}
       {module === 'recurring' && (
         <RecurringScreen
           snapshot={snapshot}

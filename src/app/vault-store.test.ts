@@ -834,6 +834,59 @@ describe('VaultStore: lastBackupOn (F8a)', () => {
   });
 });
 
+describe('VaultStore: dueNoticeDays (F11a)', () => {
+  it('sin guardar nada son 5 días, y settings no lo lleva', async () => {
+    const { adapter } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    expect(store.getSnapshot().dueNoticeDays).toBe(5);
+    expect(Object.hasOwn(await readSettings(adapter), 'dueNoticeDays')).toBe(false);
+  });
+
+  it('setDueNoticeDays: otro VaultStore lo lee, y conserva la versión, lastBackupOn y las claves desconocidas', async () => {
+    const { adapter, name } = freshDb();
+    await new VaultStore(adapter, key).load();
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: DATA_VERSION, futuro: [1, 2] });
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    await store.markBackupOn(parseLocalDate('2026-12-02'));
+    await store.setDueNoticeDays(10);
+    expect(store.getSnapshot().dueNoticeDays).toBe(10);
+    const expected = { id: SETTINGS_ID, dataVersion: DATA_VERSION, futuro: [1, 2], lastBackupOn: '2026-12-02', dueNoticeDays: 10 };
+    expect(await readSettings(adapter)).toStrictEqual(expected);
+
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(other.getSnapshot().dueNoticeDays).toBe(10);
+    expect(other.getSnapshot().lastBackupOn).toBe('2026-12-02');
+    expect((await other.exportData()).settings).toStrictEqual(expected);
+  });
+
+  it('solo acepta las opciones de Ajustes: si no, no guarda nada', async () => {
+    const { adapter } = freshDb();
+    const store = new VaultStore(adapter, key);
+    await store.load();
+    for (const bad of [0, 4, -5, 5.5, Number.NaN]) {
+      await expect(store.setDueNoticeDays(bad)).rejects.toBeInstanceOf(RangeError);
+    }
+    expect(store.getSnapshot().dueNoticeDays).toBe(5);
+    expect(Object.hasOwn(await readSettings(adapter), 'dueNoticeDays')).toBe(false);
+  });
+
+  it('un valor guardado que no es un entero positivo da CorruptDataError; uno de otra versión se respeta', async () => {
+    const { adapter, name } = freshDb();
+    await new VaultStore(adapter, key).load();
+    for (const bad of [0, 2.5, '5', null]) {
+      await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: DATA_VERSION, dueNoticeDays: bad });
+      await expect(new VaultStore(reopen(name), key).load()).rejects.toBeInstanceOf(CorruptDataError);
+    }
+    await anyRepo(adapter, 'settings').put({ id: SETTINGS_ID, dataVersion: DATA_VERSION, dueNoticeDays: 14 });
+    const store = new VaultStore(reopen(name), key);
+    await store.load();
+    expect(store.getSnapshot().dueNoticeDays).toBe(14);
+  });
+});
+
 describe('VaultStore: importación de Mercado Pago (F9)', () => {
   const mpAccountId = DEFAULT_ACCOUNTS.find((account) => account.name === 'Mercado Pago')?.id ?? '';
   const otherIncomeId = DEFAULT_CATEGORIES.find((category) => category.name === 'Otros ingresos')?.id ?? '';
