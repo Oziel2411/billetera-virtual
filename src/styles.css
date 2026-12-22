@@ -2095,6 +2095,17 @@ button.statement-row {
   color: var(--text-secondary);
 }
 
+/* Ajustes: categorías propias */
+.category-settings input,
+.category-settings select {
+  width: 100%;
+  min-width: 0;
+}
+
+.category-settings details form {
+  margin-top: 0.5rem;
+}
+
 /* F11: vencimientos (docs/PLAN-F11.md, D11 a D13) */
 .due-banner {
   display: flex;
