@@ -172,7 +172,7 @@ export function HomeScreen() {
       {module === 'backup' && <BackupScreen snapshot={snapshot} />}
       {/* Como Cargar, queda montada y oculta: lo que estabas resolviendo no se pierde al mirar otra pestaña. */}
       <ImportScreen snapshot={snapshot} store={store} hidden={module !== 'import'} />
-      {module === 'settings' && <SettingsScreen />}
+      {module === 'settings' && <SettingsScreen snapshot={snapshot} store={store} />}
       {module === 'recurring' && (
         <RecurringScreen
           snapshot={snapshot}

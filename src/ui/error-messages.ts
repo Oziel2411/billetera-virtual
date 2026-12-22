@@ -340,6 +340,16 @@ export function recurringErrorMessage(error: unknown): string {
   return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
 }
 
+/** Errores del store al crear o renombrar categorías en Ajustes. Nunca incluye `error.message`. */
+export function categoryErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    if (error.code === 'not-found') return 'Esa categoría ya no existe.';
+    if (error.code === 'duplicate-name') return 'Ya tenés una categoría con ese nombre.';
+    return VALIDATION_MESSAGES[error.code];
+  }
+  return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
+}
+
 /** Errores del store con los objetivos de ahorro (docs/PLAN-F6.md). Nunca incluye `error.message`. */
 export function goalErrorMessage(error: unknown): string {
   if (error instanceof ValidationError) {

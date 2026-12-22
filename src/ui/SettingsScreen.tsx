@@ -1,18 +1,26 @@
 import { useId, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { passkeysSupported, useSession } from '../app';
+import type { VaultSnapshot, VaultStore } from '../app';
 import { MIN_PASSPHRASE_CODEPOINTS, normalizePassphrase, passphraseLength } from '../crypto';
+import { CategorySettings } from './CategorySettings';
 import { faceIdSetupErrorMessage, passphraseChangeErrorMessage } from './error-messages';
 import { PassphraseInput } from './PassphraseInput';
 import { lengthStatusFromCount } from './passphrase-hint';
 
-/** Ajustes (R2c §2.7 y R2d §3): cambiar la frase y Face ID. */
-export function SettingsScreen() {
+interface SettingsScreenProps {
+  readonly snapshot: VaultSnapshot;
+  readonly store: VaultStore;
+}
+
+/** Ajustes (R2c §2.7 y R2d §3): categorías, Face ID y cambiar la frase. */
+export function SettingsScreen({ snapshot, store }: SettingsScreenProps) {
   return (
     <main className="settings-screen">
       <header className="home-header">
         <h1>Ajustes</h1>
       </header>
+      <CategorySettings snapshot={snapshot} store={store} />
       <FaceIdSettings />
       <ChangePassphrase />
     </main>

@@ -2094,3 +2094,14 @@ button.statement-row {
   cursor: pointer;
   color: var(--text-secondary);
 }
+
+/* Ajustes: categorías propias */
+.category-settings input,
+.category-settings select {
+  width: 100%;
+  min-width: 0;
+}
+
+.category-settings details form {
+  margin-top: 0.5rem;
+}
