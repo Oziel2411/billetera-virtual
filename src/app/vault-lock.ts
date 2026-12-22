@@ -6,7 +6,7 @@
 export const VAULT_LOCK = 'billetera-ventana';
 /** Lo toma cada escritura y la lectura inicial: la ventana nueva espera a que termine la escritura de la vieja. */
 export const WRITE_LOCK = 'billetera-escritura';
-/** Cuánto espera la lectura inicial a que la ventana vieja termine de escribir. */
+/** Cuánto espera la lectura inicial, o un guardado, a que otra ventana suelte el lock de escritura. */
 export const LOAD_WAIT_MS = 3000;
 
 /** Corre una tarea con el lock de escritura. Con `waitMs`, si no lo consigue a tiempo, la corre igual. */
@@ -17,9 +17,14 @@ export interface VaultLease {
   readonly gate: WriteGate | undefined;
   /** Suelta el lock (al bloquear). Se puede llamar más de una vez. */
   readonly release: () => void;
+  /** Otra ventana se lo robó (aunque `onLost` haya llegado antes de que alguien lo escuchara). */
+  readonly isLost: () => boolean;
+  /** Se cumple cuando otra ventana se lo roba; si ya pasó, enseguida. Nunca, si se suelta o no hay lock. */
+  readonly whenLost: () => Promise<void>;
 }
 
-const NO_LEASE: VaultLease = { gate: undefined, release: () => undefined };
+const NEVER = new Promise<void>(() => undefined);
+const NO_LEASE: VaultLease = { gate: undefined, release: () => undefined, isLost: () => false, whenLost: () => NEVER };
 
 function lockManager(): LockManager | undefined {
   try {
@@ -29,7 +34,14 @@ function lockManager(): LockManager | undefined {
   }
 }
 
+/**
+ * La puerta de escritura. Con `waitMs`, si el lock no llega a tiempo la tarea corre igual: lo tiene una ventana
+ * suspendida, que ya perdió la billetera. Después de un tope vencido no se vuelve a esperar: se toma el lock solo si
+ * está libre (`ifAvailable`), así una ventana colgada no demora cada guardado. Cuando vuelve a estar libre, se
+ * espera como siempre.
+ */
 function gateOf(locks: LockManager): WriteGate {
+  const state = { stuck: false };
   return async <T>(task: () => Promise<T>, waitMs?: number): Promise<T> => {
     const holder: { ran: boolean } = { ran: false };
     const run = (): Promise<T> => {
@@ -37,12 +49,21 @@ function gateOf(locks: LockManager): WriteGate {
       return task();
     };
     try {
+      if (waitMs !== undefined && state.stuck) {
+        return await locks.request(WRITE_LOCK, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+          if (lock !== null) state.stuck = false;
+          return run();
+        });
+      }
       const options: LockOptions =
         waitMs === undefined ? { mode: 'exclusive' } : { mode: 'exclusive', signal: AbortSignal.timeout(waitMs) };
-      return await locks.request(WRITE_LOCK, options, run);
+      const result = await locks.request(WRITE_LOCK, options, run);
+      state.stuck = false;
+      return result;
     } catch (error) {
       // Si la tarea ya corrió, su error es el que vale. Si no (tope vencido o Web Locks fallando), corre igual.
       if (holder.ran) throw error;
+      if (waitMs !== undefined) state.stuck = true;
       return task();
     }
   };
@@ -62,7 +83,11 @@ export async function acquireVaultLease(
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const state = { granted: false, released: false };
+  const state = { granted: false, released: false, lost: false };
+  let markLost: () => void = () => undefined;
+  const lostPromise = new Promise<void>((resolve) => {
+    markLost = resolve;
+  });
   const granted = new Promise<boolean>((resolve) => {
     try {
       locks
@@ -74,7 +99,11 @@ export async function acquireVaultLease(
         .catch(() => {
           resolve(false);
           // Solo si lo tuvo y no lo soltó: otra ventana se lo robó.
-          if (state.granted && !state.released) onLost();
+          if (state.granted && !state.released) {
+            state.lost = true;
+            markLost();
+            onLost();
+          }
         });
     } catch {
       resolve(false);
@@ -87,5 +116,7 @@ export async function acquireVaultLease(
       state.released = true;
       release();
     },
+    isLost: () => state.lost,
+    whenLost: () => lostPromise,
   };
 }

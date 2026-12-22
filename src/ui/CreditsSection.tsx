@@ -45,6 +45,8 @@ function useCreditRun(): {
   readonly busy: boolean;
   readonly error: { readonly target: string; readonly message: string } | null;
   readonly run: (target: string, action: () => Promise<unknown>) => Promise<boolean>;
+  /** Borra el error si es de ese bloque. */
+  readonly clearError: (target: string) => void;
 } {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ readonly target: string; readonly message: string } | null>(null);
@@ -65,7 +67,10 @@ function useCreditRun(): {
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  function clearError(target: string): void {
+    setError((current) => (current?.target === target ? null : current));
+  }
+  return { busy, error, run, clearError };
 }
 
 type Runner = ReturnType<typeof useCreditRun>;
@@ -556,10 +561,18 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   const [message, setMessage] = useState<{ readonly text: string; readonly lines: readonly string[] } | null>(null);
   const label = creditLabel(credit, snapshot.categories);
 
-  function startPay(number: number, several: boolean): void {
-    setMessage(null);
+  /** El error del store al corregir es de cada cuota: `${credit.id}:edit:${número}`. */
+  const editTarget = (number: number): string => `${credit.id}:edit:${String(number)}`;
+
+  function closeEditing(): void {
+    if (editing !== null) runner.clearError(editTarget(editing.number));
     setEditing(null);
     setEditError(null);
+  }
+
+  function startPay(number: number, several: boolean): void {
+    setMessage(null);
+    closeEditing();
     setPaying({ number, several });
   }
 
@@ -576,7 +589,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
     }
     setEditError(null);
     // El error (por ejemplo, una fecha que pisa la de la cuota vecina) va dentro del formulario, no arriba de la lista.
-    const ok = await runner.run(`${credit.id}:edit`, () =>
+    const ok = await runner.run(editTarget(editing.number), () =>
       store.editInstallment(credit.id, editing.number, { due: editing.due, amountMinor: amount }),
     );
     if (ok) setEditing(null);
@@ -623,7 +636,8 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
                     disabled={runner.busy}
                     onClick={() => {
                       setPaying(null);
-                      setEditError(null);
+                      closeEditing();
+                      runner.clearError(editTarget(item.number));
                       setEditing({
                         number: item.number,
                         due: item.due,
@@ -660,7 +674,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
                 onChange={(event) => { setEditing({ ...editing, amount: event.target.value }); }}
               />
             </label>
-            <ErrorLine runner={runner} target={`${credit.id}:edit`} />
+            <ErrorLine runner={runner} target={editTarget(editing.number)} />
             {editError !== null && (
               <span className="error" role="alert">
                 {editError}
@@ -670,7 +684,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
               <button type="button" disabled={runner.busy} onClick={() => { void saveInstallment(); }}>
                 Guardar
               </button>
-              <button type="button" className="secondary" onClick={() => { setEditing(null); setEditError(null); }}>
+              <button type="button" className="secondary" onClick={closeEditing}>
                 Cancelar
               </button>
             </span>

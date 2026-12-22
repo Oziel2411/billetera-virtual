@@ -34,9 +34,9 @@ import {
   unlockVaultWithFaceId,
 } from './vault';
 import type { FaceIdInfo } from './vault';
-import { acquireVaultLease } from './vault-lock';
+import { openVaultStore } from './open-vault';
 import type { VaultLease } from './vault-lock';
-import { VaultStore } from './vault-store';
+import type { VaultStore } from './vault-store';
 import { openViewer } from './viewer';
 import type { ViewedBackup } from './viewer';
 
@@ -266,34 +266,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
    * Carga los datos ANTES de desbloquear. Si falla, no queda clave ni store. `afterLoad` corre con
    * el store ya cargado y antes de mostrarlo (al restaurar, para que Home no parpadee).
    */
+  /**
+   * Escucha la pérdida del lock de la ventana abierta: `isLost` cubre la que llegó antes de escuchar, y el resto
+   * llega por `whenLost`.
+   */
+  const watchLease = useCallback((lease: VaultLease) => {
+    void lease.whenLost().then(() => {
+      takenOverRef.current(lease);
+    });
+  }, []);
+
   const open = useCallback(
     async (key: CryptoKey, afterLoad?: (store: VaultStore) => Promise<void>) => {
       // Gana la última ventana que desbloquea: le roba el lock a la otra, que deja de escribir y se bloquea. Sin
       // Web Locks, `gate` es `undefined` y todo sigue como antes.
       leaseRef.current?.release();
       leaseRef.current = null;
-      const holder: { lease: VaultLease | null } = { lease: null };
-      const lease = await acquireVaultLease(() => {
-        if (holder.lease !== null) takenOverRef.current(holder.lease);
-      });
-      holder.lease = lease;
-      const store = new VaultStore(adapter, key, lease.gate === undefined ? {} : { writeGate: lease.gate });
-      try {
-        await store.load();
-        if (afterLoad !== undefined) await afterLoad(store);
-      } catch (error) {
-        lease.release();
-        throw error;
-      }
+      // Si la pierde mientras abre, `openVaultStore` lanza `VaultOpenedElsewhereError` y nada queda abierto.
+      const { store, lease } = await openVaultStore(adapter, key, afterLoad);
       leaseRef.current = lease;
       keyRef.current = key;
       storeRef.current = store;
+      // La pérdida pudo llegar entre que terminó de abrir y acá: se atiende igual.
+      watchLease(lease);
       setCarriedError(null);
       setViewingExpired(false);
       setStatus('unlocked');
       setPersistence(await requestPersistence());
     },
-    [adapter],
+    [adapter, watchLease],
   );
 
   const setup = useCallback(
@@ -371,7 +372,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Otra ventana desbloqueó: esta deja de aceptar escrituras, espera la que esté en curso y se bloquea con el aviso.
   useEffect(() => {
-    takenOverRef.current = (lease: VaultLease) => {
+    takenOverRef.current = (lease: VaultLease): void => {
       if (leaseRef.current !== lease) return;
       const store = storeRef.current;
       void (store === null ? Promise.resolve() : store.revoke()).then(() => {

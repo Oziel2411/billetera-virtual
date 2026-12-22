@@ -5,6 +5,7 @@ import { DEFAULT_ACCOUNTS, SETTINGS_ID } from '../domain';
 import { EncryptedRepo, MemoryAdapter } from '../storage';
 import type { WriteOp } from '../storage';
 import { VaultOpenedElsewhereError } from './errors';
+import { openVaultStore } from './open-vault';
 import { VAULT_LOCK, WRITE_LOCK, acquireVaultLease } from './vault-lock';
 import type { WriteGate } from './vault-lock';
 import { VaultStore } from './vault-store';
@@ -45,6 +46,13 @@ class FakeLocks {
       const current = this.holders.get(name);
       if (current === undefined) {
         void start();
+        return;
+      }
+      if (options.ifAvailable === true) {
+        // Ocupado: la tarea corre sin lock (recibe null).
+        callback(null).then(resolve, (error: unknown) => {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        });
         return;
       }
       if (options.steal === true) {
@@ -176,5 +184,92 @@ describe('VaultStore con una sola ventana', () => {
     await expect(write).rejects.toBeInstanceOf(VaultOpenedElsewhereError);
     await revoked;
     expect((await memory.getAll('accounts')).length).toBe(DEFAULT_ACCOUNTS.length);
+  });
+});
+
+describe('openVaultStore: perder el lock mientras se abre', () => {
+  /** Un adapter cuya lectura inicial se queda esperando hasta `release`. */
+  function slowRead(memory: MemoryAdapter): { adapter: MemoryAdapter; reading: Promise<void>; release: () => void } {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started: () => void = () => undefined;
+    const reading = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const original = memory.getAllRecords.bind(memory);
+    memory.getAllRecords = async () => {
+      started();
+      await gate;
+      return original();
+    };
+    return { adapter: memory, reading, release };
+  }
+
+  it('robo durante load(): no se abre, lanza VaultOpenedElsewhereError y no escribe nada', async () => {
+    const locks = new FakeLocks();
+    const memory = new MemoryAdapter();
+    await new VaultStore(memory, key).load(); // ya sembrada: la carga no tiene nada que escribir
+    const settings = new EncryptedRepo<VaultSettings>(memory, key, 'settings', (value) => value as VaultSettings);
+    await memory.transaction([await settings.preparePut({ id: SETTINGS_ID, dataVersion: 10 })]); // fuerza una migración
+    const before = memory.dump();
+    const slow = slowRead(memory);
+    const opening = openVaultStore(slow.adapter, key, undefined, asLockManager(locks));
+    await slow.reading;
+    // La otra ventana desbloquea en el medio.
+    const other = await acquireVaultLease(() => undefined, asLockManager(locks));
+    slow.release();
+    await expect(opening).rejects.toBeInstanceOf(VaultOpenedElsewhereError);
+    expect(memory.dump()).toStrictEqual(before); // ni la migración llegó a escribirse
+    expect(other.isLost()).toBe(false);
+    other.release();
+  });
+
+  it('robo durante afterLoad: no se abre y lo que intenta escribir se rechaza', async () => {
+    const locks = new FakeLocks();
+    const memory = new MemoryAdapter();
+    await new VaultStore(memory, key).load();
+    const before = memory.dump();
+    const result = openVaultStore(
+      memory,
+      key,
+      async (store) => {
+        await acquireVaultLease(() => undefined, asLockManager(locks)); // la otra ventana, en el medio
+        await flush();
+        await store.createAccount({ name: 'Después del robo', type: 'cash', currency: 'ARS' });
+      },
+      asLockManager(locks),
+    );
+    await expect(result).rejects.toBeInstanceOf(VaultOpenedElsewhereError);
+    expect(memory.dump()).toStrictEqual(before);
+  });
+
+  it('sin robo abre, y la pérdida posterior se ve en isLost y whenLost', async () => {
+    const locks = new FakeLocks();
+    const memory = new MemoryAdapter();
+    const { store, lease } = await openVaultStore(memory, key, undefined, asLockManager(locks));
+    expect(lease.isLost()).toBe(false);
+    await acquireVaultLease(() => undefined, asLockManager(locks));
+    await lease.whenLost();
+    expect(lease.isLost()).toBe(true);
+    await flush();
+    await expect(store.createAccount({ name: 'Tarde', type: 'cash', currency: 'ARS' })).rejects.toBeInstanceOf(
+      VaultOpenedElsewhereError,
+    );
+  });
+
+  it('un lock de escritura que nunca se suelta: abrir, guardar y exportar terminan; la espera no se repite', async () => {
+    const locks = new FakeLocks();
+    const memory = new MemoryAdapter();
+    // Una ventana suspendida se quedó con el lock de escritura.
+    void locks.request(WRITE_LOCK, { mode: 'exclusive' }, () => new Promise(() => undefined));
+    const { store } = await openVaultStore(memory, key, undefined, asLockManager(locks));
+    const started = Date.now();
+    await store.createAccount({ name: 'Guardada igual', type: 'cash', currency: 'ARS' });
+    await store.createAccount({ name: 'Otra', type: 'cash', currency: 'ARS' });
+    expect(Date.now() - started).toBeLessThan(1000); // no espera 3 s en cada guardado
+    await expect(store.exportData()).resolves.toMatchObject({ accounts: expect.any(Array) as unknown });
+    expect((await memory.getAll('accounts')).length).toBe(DEFAULT_ACCOUNTS.length + 2);
   });
 });

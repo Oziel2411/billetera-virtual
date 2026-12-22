@@ -1565,7 +1565,11 @@ export class VaultStore {
     const gate = this.writeGate;
     if (gate === undefined || this.loading) return this.adapter.transaction(ops);
     // Con el lock de escritura, y mirando de nuevo: otra ventana pudo quedarse con la billetera mientras esperaba.
-    return gate(() => (this.revoked ? Promise.reject(new VaultOpenedElsewhereError()) : this.adapter.transaction(ops)));
+    // Con tope: si otra ventana (suspendida) se quedó con el lock de escritura, el guardado corre igual al vencer.
+    return gate(
+      () => (this.revoked ? Promise.reject(new VaultOpenedElsewhereError()) : this.adapter.transaction(ops)),
+      LOAD_WAIT_MS,
+    );
   }
 
   /**

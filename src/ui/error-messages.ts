@@ -96,6 +96,9 @@ function dataErrorMessage(error: unknown): string | null {
   if (error instanceof UnsupportedDataVersionError) {
     return 'Estos datos son de una versión más nueva de la app. Actualizala antes de abrirlos.';
   }
+  if (error instanceof VaultOpenedElsewhereError) {
+    return 'La billetera se abrió en otra ventana. Para seguir acá, desbloqueá de nuevo.';
+  }
   if (error instanceof ValidationError) return VALIDATION_MESSAGES[error.code];
   if (error instanceof CurrencyMismatchError) return VALIDATION_MESSAGES['currency-mismatch'];
   if (error instanceof AmountParseError) return VALIDATION_MESSAGES['invalid-amount'];
@@ -224,6 +227,10 @@ export function backupErrorMessage(error: unknown, { inTab = false }: BackupErro
     return 'Para reemplazar los datos de este dispositivo, marcá «Entiendo».';
   }
   if (error instanceof BackupSelfCheckError) return EXPORT_MESSAGE;
+  if (error instanceof VaultOpenedElsewhereError) {
+    // La restauración ya se escribió: lo que no pasó es abrirla en esta ventana.
+    return 'Se restauró el backup, pero la billetera se abrió en otra ventana. Para seguir acá, desbloqueá de nuevo.';
+  }
   return 'No se pudo abrir el backup. No se cambió nada.';
 }
 
