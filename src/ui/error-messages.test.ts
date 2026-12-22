@@ -26,6 +26,7 @@ import { VaultChangedError, VaultExistsError } from '../storage';
 import {
   backupErrorMessage,
   cardErrorMessage,
+  categoryErrorMessage,
   draftErrorMessage,
   budgetErrorMessage,
   goalErrorMessage,
@@ -304,6 +305,15 @@ describe('F5: recurrentes', () => {
     expect(recurringErrorMessage(new ValidationError('archived-account'))).toBe('Esa cuenta está archivada.');
     expect(recurringErrorMessage(new ValidationError('not-found'))).toBe('Esa regla ya no existe.');
     expect(recurringErrorMessage(new Error('Alquiler 350000'))).toBe('No se pudo guardar. Probá de nuevo.');
+  });
+});
+
+describe('Ajustes: categorías', () => {
+  it('cada error de una categoría tiene su mensaje, sin datos', () => {
+    expect(categoryErrorMessage(new ValidationError('duplicate-name'))).toBe('Ya tenés una categoría con ese nombre.');
+    expect(categoryErrorMessage(new ValidationError('not-found'))).toBe('Esa categoría ya no existe.');
+    expect(categoryErrorMessage(new ValidationError('name-required'))).toBe('El nombre es obligatorio.');
+    expect(categoryErrorMessage(new Error('Fútbol'))).toBe('No se pudo guardar. Probá de nuevo.');
   });
 });
 

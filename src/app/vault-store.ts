@@ -151,6 +151,8 @@ export interface VaultSnapshot {
   readonly budgets: readonly Budget[];
   /** Fecha del último backup compartido o descargado (`settings.lastBackupOn`). */
   readonly lastBackupOn: LocalDate | null;
+  /** Con cuántos días de anticipación se avisa un vencimiento (F11, `settings.dueNoticeDays`). */
+  readonly dueNoticeDays: number;
 }
 
 /** El registro `settings` tal como está guardado: con sus claves desconocidas. */
@@ -159,6 +161,8 @@ export interface VaultSettings {
   readonly dataVersion: number;
   /** No sube `dataVersion`: una app anterior la conserva sin entenderla. */
   readonly lastBackupOn?: LocalDate;
+  /** Días de anticipación de los avisos (F11, D11). Sin él, 5. Tampoco sube `dataVersion`. */
+  readonly dueNoticeDays?: number;
 }
 
 /** Lo que se exporta en un backup: `settings` y cada colección, desde la memoria. */
@@ -175,7 +179,7 @@ export interface VaultExport {
   readonly budgets: readonly Budget[];
 }
 
-/** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` se valida si está. */
+/** Preserva las claves desconocidas, como los parsers del dominio. `lastBackupOn` y `dueNoticeDays` se validan si están. */
 function parseSettings(value: unknown): VaultSettings {
   if (!domain.isRecord(value)) throw new domain.InvalidEntityError('settings', 'root');
   const settings: VaultSettings = {
@@ -183,6 +187,10 @@ function parseSettings(value: unknown): VaultSettings {
     id: domain.readString(value, 'settings', 'id'),
     dataVersion: domain.readSafeInt(value, 'settings', 'dataVersion', { min: 1 }),
   };
+  if (Object.hasOwn(value, 'dueNoticeDays')) {
+    // No se limita a las opciones de hoy: otra versión puede ofrecer otras sin subir `dataVersion`.
+    domain.readSafeInt(value, 'settings', 'dueNoticeDays', { min: 1 });
+  }
   if (!Object.hasOwn(value, 'lastBackupOn')) return settings;
   const lastBackupOn = value['lastBackupOn'];
   if (typeof lastBackupOn !== 'string' || !domain.isLocalDate(lastBackupOn)) {
@@ -202,6 +210,7 @@ const EMPTY: VaultSnapshot = {
   goals: [],
   budgets: [],
   lastBackupOn: null,
+  dueNoticeDays: domain.DEFAULT_DUE_NOTICE_DAYS,
 };
 
 function replaceById<T extends { readonly id: string }>(items: readonly T[], next: T): T[] {
@@ -353,6 +362,7 @@ export class VaultStore {
       goals,
       budgets,
       lastBackupOn: settings.lastBackupOn ?? null,
+      dueNoticeDays: settings.dueNoticeDays ?? domain.DEFAULT_DUE_NOTICE_DAYS,
     };
     this.emit();
   }
@@ -413,6 +423,21 @@ export class VaultStore {
       const next: VaultSettings = { ...current, lastBackupOn };
       const op = await this.settings.preparePut(next);
       await this.commit([op], (s) => ({ ...s, lastBackupOn }));
+      this.settingsRecord = next;
+    });
+  }
+
+  /** Guarda con cuántos días de anticipación se avisa (docs/PLAN-F11.md, D11). No cambia `dataVersion`. */
+  setDueNoticeDays(dueNoticeDays: number): Promise<void> {
+    return this.enqueue(async () => {
+      if (!domain.DUE_NOTICE_OPTIONS.some((option) => option === dueNoticeDays)) {
+        throw new RangeError('Días de anticipación fuera de las opciones.');
+      }
+      const current = this.settingsRecord;
+      if (current === null) throw new Error('La bóveda no está cargada.');
+      const next: VaultSettings = { ...current, dueNoticeDays };
+      const op = await this.settings.preparePut(next);
+      await this.commit([op], (s) => ({ ...s, dueNoticeDays }));
       this.settingsRecord = next;
     });
   }

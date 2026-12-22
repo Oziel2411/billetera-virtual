@@ -365,7 +365,8 @@ describe('ida y vuelta completa', () => {
 
   it('todas las colecciones del store están en el backup (una nueva tiene que sumarse a BACKUP_COLLECTIONS)', async () => {
     const { store } = await openVault();
-    const fromSnapshot = Object.keys(store.getSnapshot()).filter((name) => name !== 'lastBackupOn');
+    const preferences = ['lastBackupOn', 'dueNoticeDays']; // viven en `settings`
+    const fromSnapshot = Object.keys(store.getSnapshot()).filter((name) => !preferences.includes(name));
     const expected = [...BACKUP_COLLECTIONS].sort();
     expect(['settings', ...fromSnapshot].sort()).toStrictEqual(expected);
     expect(Object.keys(await store.exportData()).sort()).toStrictEqual(expected);

@@ -16,6 +16,7 @@ import {
   isStatementLocked,
   parseAmountInput,
   pendingAfter,
+  pendingMinimum,
   shiftMonth,
   statementBalance,
   statementFor,
@@ -33,7 +34,8 @@ import type {
   YearMonth,
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
-import { minimumAmounts } from './statement-text';
+import { minimumAmounts, pendingMinimumText } from './statement-text';
+import { DuesList, dueTargetId } from './DuesList';
 import { STATUS_LABELS, periodToPay, statementStatus } from './card-overview';
 import type { StatementStatus, StatementSummary } from './card-overview';
 
@@ -81,6 +83,8 @@ interface CardsScreenProps {
   readonly store: VaultStore | null;
   /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
   readonly onBack?: () => void;
+  /** Abre Recurrentes desde un vencimiento (F11). */
+  readonly onOpenRecurring?: () => void;
 }
 
 /** Un día de 1 o 2 dígitos; cualquier otra cosa da NaN y el dominio responde `invalid-day`. */
@@ -670,6 +674,10 @@ function CardOverview({ card, open, transactions, categories, payments, store, g
   const hero = summaries.find((summary) => summary.period === toPay);
   const heroStatus = hero === undefined ? 'open' : statementStatus(hero, open, today);
   const heroOverride = card.overrides.find((item) => item.period === toPay);
+  const heroMinimum =
+    hero === undefined || hero.debt === null || hero.balance === null
+      ? null
+      : pendingMinimum(heroOverride, hero.debt, hero.balance);
   const target = `${card.id}:${toPay}`;
 
   return (
@@ -687,11 +695,7 @@ function CardOverview({ card, open, transactions, categories, payments, store, g
             )}
           </div>
           <p className="to-pay-amount">{hero.balance === null ? 'Total no disponible' : amountsText(hero.balance)}</p>
-          {(heroOverride?.minimumPaymentMinor !== undefined || heroOverride?.minimumPaymentUsdMinor !== undefined) && (
-            <p className="hint">
-              Pago mínimo: {minimumAmounts(heroOverride.minimumPaymentMinor, heroOverride.minimumPaymentUsdMinor)}
-            </p>
-          )}
+          {heroMinimum !== null && <p className="hint">{pendingMinimumText(heroMinimum)}</p>}
           {heroStatus === 'open' && <p className="hint">No hay resúmenes cerrados sin pagar.</p>}
           {store === null ? null : paying ? (
             <PaymentForm
@@ -823,7 +827,7 @@ function CardPanel({ card, transactions, categories, payments, store, guard }: C
   }
 
   return (
-    <section className="card-panel">
+    <section className="card-panel" id={dueTargetId('card', card.id)} tabIndex={-1}>
       <h2>
         <IconBadge name="credit-card" /> {card.name}
       </h2>
@@ -972,7 +976,7 @@ function NewCardForm({ store, guard }: { readonly store: VaultStore; readonly gu
   );
 }
 
-export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
+export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsScreenProps) {
   const guard = useGuardedRun();
   const cards = useMemo(() => orderCards(snapshot.cards), [snapshot.cards]);
 
@@ -992,6 +996,7 @@ export function CardsScreen({ snapshot, store, onBack }: CardsScreenProps) {
         )}
         <h1>Tarjetas</h1>
       </header>
+      <DuesList snapshot={snapshot} interactive={store !== null} onOpenRecurring={onOpenRecurring} />
       {cards.length === 0 && <p className="hint">Todavía no cargaste ninguna tarjeta.</p>}
       {cards.map((card) => (
         <CardPanel

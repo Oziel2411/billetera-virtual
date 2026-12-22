@@ -2094,3 +2094,130 @@ button.statement-row {
   cursor: pointer;
   color: var(--text-secondary);
 }
+
+/* Ajustes: categorías propias */
+.category-settings input,
+.category-settings select {
+  width: 100%;
+  min-width: 0;
+}
+
+.category-settings details form {
+  margin-top: 0.5rem;
+}
+
+/* F11: vencimientos (docs/PLAN-F11.md, D11 a D13) */
+.due-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.due-banner p {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.due-banner .icon {
+  flex: none;
+  color: var(--warning);
+}
+
+.due-banner button {
+  flex: none;
+}
+
+.due-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.due-section h2,
+.due-section p {
+  margin: 0;
+}
+
+.due-section h2 {
+  font-size: 1.15rem;
+  font-weight: 500;
+}
+
+.due-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.due-list > li {
+  border-top: 1px solid var(--hairline);
+}
+
+.due-row,
+button.due-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  width: 100%;
+  min-height: var(--touch);
+  padding: 0.6rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+}
+
+.due-main {
+  display: grid;
+  flex: 1 1 8rem;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Si no entra al lado del nombre, baja a su propia línea, a la derecha. */
+.due-side {
+  display: grid;
+  gap: 0.15rem;
+  justify-items: end;
+  max-width: 100%;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.due-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.due-pill .icon {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.due-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.due-options .chip {
+  padding-inline: 0.25rem;
+}

@@ -62,11 +62,12 @@ export {
   dueOf,
   inStatement,
   isStatementLocked,
+  pendingMinimum,
   statementBalance,
   statementFor,
   statementTotals,
 } from './statement';
-export type { StatementBalance } from './statement';
+export type { PendingMinimum, StatementBalance } from './statement';
 export { DOLLAR_TYPES, createPayment, parsePayment, usdFromArs } from './payment';
 export type { CardPayment, DollarType, PaymentConversion, PaymentInput } from './payment';
 export { MAX_INSTALLMENTS, createTransaction, parseTransaction, updateTransaction } from './transaction';
@@ -119,6 +120,16 @@ export {
   withAmount,
 } from './recurring';
 export type { Occurrence, RecurringFrequency, RecurringRule, RecurringSchedule, RecurringTemplate, RuleInput } from './recurring';
+export {
+  DEFAULT_DUE_NOTICE_DAYS,
+  DUES_HORIZON_DAYS,
+  DUE_NOTICE_OPTIONS,
+  duesBanner,
+  owes,
+  statementStatus,
+  upcomingDues,
+} from './dues';
+export type { DueItem, DueKind, DueState, DuesCount, DuesInput, StatementStatus, StatementSummary } from './dues';
 export { parseTransactionSource } from './transaction';
 export { committedAfter, committedCurrencies, compareMonths } from './stats';
 export type { CategoryChange, Change, Committed, CommittedMonth, CurrencyComparison, MonthComparison } from './stats';

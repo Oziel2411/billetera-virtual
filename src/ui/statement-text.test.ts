@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatMoney, parseGaliciaVisa } from '../domain';
 import { statementItems } from '../domain/galicia-visa.fixture';
-import { installmentLabel, lineAmount, minimumAmounts, minimumLabel, rateLabel } from './statement-text';
+import { installmentLabel, lineAmount, minimumAmounts, minimumLabel, pendingMinimumText, rateLabel } from './statement-text';
 
 /** El valor, o falla el test si falta. */
 function must<T>(value: T | undefined): T {
@@ -42,5 +42,11 @@ describe('textos del resumen', () => {
     expect(minimumAmounts(12_345_00, 12_34)).toBe(`${ars} y ${usd}`);
     expect(minimumLabel(undefined, undefined)).toBe('');
     expect(minimumLabel(12_345_00, undefined)).toBe(`, pago mínimo ${ars}`);
+  });
+
+  it('el mínimo pendiente dice si ya se pagó una parte', () => {
+    const ars = formatMoney({ amountMinor: 7_000_00, currency: 'ARS' });
+    expect(pendingMinimumText({ minimumPaymentMinor: 7_000_00, partial: false })).toBe(`Pago mínimo: ${ars}`);
+    expect(pendingMinimumText({ minimumPaymentMinor: 7_000_00, partial: true })).toBe(`Falta para el mínimo: ${ars}`);
   });
 });
