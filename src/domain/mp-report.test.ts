@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ImportFormatError, instantToLocal, parseImportRow, parseMpReport, InvalidEntityError } from './index';
-import { MP_HEADER_LINE, SAMPLE_REPORT, mpLine, mpReportText } from './mp-report.fixture';
+import {
+  MP_HEADER_LINE,
+  MP_HEADER_LINE_V2,
+  SAMPLE_REPORT,
+  SAMPLE_ROWS,
+  mpLine,
+  mpLineV2,
+  mpReportText,
+  mpReportTextV2,
+} from './mp-report.fixture';
 
 function formatError(fn: () => unknown): ImportFormatError {
   try {
@@ -143,6 +152,67 @@ describe('parseMpReport', () => {
   it('el mensaje del error nunca trae el contenido de la línea', () => {
     const error = formatError(() => parseMpReport(mpReportText([{ ...GOOD, amount: '-98765.4' }])));
     expect(error.message).not.toContain('98765');
+    expect(error.message).not.toContain('900000000010');
+  });
+});
+
+describe('parseMpReport, formato nuevo (settlement_v2, D17 de docs/PLAN-F11.md)', () => {
+  it('el mismo reporte en los dos formatos da las mismas filas y las mismas claves', () => {
+    const old = parseMpReport(mpReportText(SAMPLE_ROWS));
+    const next = parseMpReport(mpReportTextV2(SAMPLE_ROWS));
+    expect(next.zeroRows).toBe(old.zeroRows);
+    expect(next.rows).toStrictEqual(old.rows);
+    expect(next.rows.map((row) => row.key)).toStrictEqual(old.rows.map((row) => row.key));
+  });
+
+  it('PAYMENT_METHOD llega como pista; en el formato viejo es vacío', () => {
+    const credit = { id: '920000000001', method: 'digital_currency', amount: '3000.00', at: '2026-12-10T10:00:00.000-04:00' };
+    const [next] = parseMpReport(mpReportTextV2([{ ...credit, detail: 'consumer_credits' }])).rows;
+    expect(next).toMatchObject({ paymentMethod: 'digital_currency', paymentMethodDetail: 'consumer_credits', direction: 'in' });
+    const [old] = parseMpReport(mpReportText([credit])).rows;
+    expect(old?.paymentMethodDetail).toBe('');
+  });
+
+  it('acepta BOM y \\r\\n como el formato viejo', () => {
+    expect(parseMpReport(`\uFEFF${mpReportTextV2([GOOD], '\r\n')}`).rows).toHaveLength(1);
+  });
+
+  it('encabezado nuevo con una columna de más, de menos o en otro orden: not-mp-report', () => {
+    const header = MP_HEADER_LINE_V2.split(';');
+    for (const first of [
+      [...header, 'EXTRA'].join(';'),
+      header.slice(0, -1).join(';'),
+      [header[1], header[0], ...header.slice(2)].join(';'),
+      // Las columnas del nuevo en el orden del viejo, o mezcla de los dos.
+      [...MP_HEADER_LINE.split(';'), 'PAYMENT_METHOD', 'TRANSACTION_CURRENCY', 'SETTLEMENT_NET_AMOUNT'].join(';'),
+    ]) {
+      const error = formatError(() => parseMpReport(`${first}\n${mpLineV2(GOOD)}\n`));
+      expect(error.reason).toBe('not-mp-report');
+    }
+  });
+
+  it('una fila con la cantidad de campos del otro formato: bad-line', () => {
+    expect(formatError(() => parseMpReport(`${MP_HEADER_LINE_V2}\n${mpLine(GOOD)}\n`))).toMatchObject({ reason: 'bad-line', line: 2 });
+    expect(formatError(() => parseMpReport(`${MP_HEADER_LINE}\n${mpLineV2(GOOD)}\n`))).toMatchObject({ reason: 'bad-line', line: 2 });
+  });
+
+  it('otra moneda, o vacía, rechaza el archivo entero con su línea, aunque el monto sea 0', () => {
+    for (const currency of ['USD', '', 'ars']) {
+      const text = mpReportTextV2([GOOD, { ...GOOD, id: '900000000014', currency }]);
+      expect(formatError(() => parseMpReport(text)), currency).toMatchObject({ reason: 'unsupported-currency', line: 3 });
+    }
+    const zero = mpReportTextV2([{ ...GOOD, amount: '0.00', currency: 'USD' }]);
+    expect(formatError(() => parseMpReport(zero)).reason).toBe('unsupported-currency');
+  });
+
+  it('un PAYMENT_METHOD de más de 80 caracteres: bad-line', () => {
+    const text = mpReportTextV2([{ ...GOOD, detail: 'x'.repeat(81) }]);
+    expect(formatError(() => parseMpReport(text)).reason).toBe('bad-line');
+  });
+
+  it('el mensaje de otra moneda no trae el contenido de la línea', () => {
+    const error = formatError(() => parseMpReport(mpReportTextV2([{ ...GOOD, currency: 'USD' }])));
+    expect(error.message).not.toContain('USD');
     expect(error.message).not.toContain('900000000010');
   });
 });

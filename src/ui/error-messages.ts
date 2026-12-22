@@ -382,6 +382,8 @@ const IMPORT_FORMAT_MESSAGES: Record<ImportFormatReason, string> = {
     'Ese archivo no es el reporte de dinero en cuenta de Mercado Pago, o cambió su formato. No se importó nada.',
   'bad-line': 'El reporte tiene una línea con un formato inesperado. No se importó nada.',
   'duplicate-row': 'El reporte tiene una fila repetida. No se importó nada.',
+  'unsupported-currency':
+    'El reporte tiene una línea en otra moneda. Por ahora solo se importa el saldo en pesos. No se importó nada.',
 };
 
 /** Errores al abrir un reporte. Lleva el número de línea, nunca su contenido. */

@@ -270,12 +270,14 @@ describe('F9: importar de Mercado Pago', () => {
 
   it('cada motivo de formato tiene su mensaje, con la línea y sin el contenido', () => {
     const seen = new Set<string>();
-    for (const reason of ['too-large', 'not-mp-report', 'bad-line', 'duplicate-row'] as const) {
-      const message = importFileErrorMessage(new ImportFormatError(reason, reason === 'bad-line' ? 12 : null));
+    for (const reason of ['too-large', 'not-mp-report', 'bad-line', 'duplicate-row', 'unsupported-currency'] as const) {
+      const message = importFileErrorMessage(
+        new ImportFormatError(reason, reason === 'bad-line' || reason === 'unsupported-currency' ? 12 : null),
+      );
       expect(message).not.toBe('No se pudo leer el archivo. Probá de nuevo.');
       seen.add(message);
     }
-    expect(seen.size).toBe(4);
+    expect(seen.size).toBe(5);
     expect(importFileErrorMessage(new ImportFormatError('bad-line', 12))).toContain('línea 12');
     expect(importFileErrorMessage(new Error('falló con 900000000060'))).toBe('No se pudo leer el archivo. Probá de nuevo.');
   });
