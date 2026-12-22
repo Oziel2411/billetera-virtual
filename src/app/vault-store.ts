@@ -233,6 +233,12 @@ function replaceById<T extends { readonly id: string }>(items: readonly T[], nex
   return items.map((item) => (item.id === next.id ? next : item));
 }
 
+/** Reemplaza por id los que cambiaron. */
+function withReplaced<T extends { readonly id: string }>(items: readonly T[], changed: readonly T[]): T[] {
+  const byId = new Map(changed.map((item) => [item.id, item]));
+  return items.map((item) => byId.get(item.id) ?? item);
+}
+
 function removeById<T extends { readonly id: string }>(items: readonly T[], id: string): T[] {
   return items.filter((item) => item.id !== id);
 }
@@ -250,37 +256,6 @@ function isCorruption(error: unknown): boolean {
     error instanceof IntegrityError ||
     error instanceof domain.InvalidEntityError
   );
-}
-
-/**
- * Los enlaces de los créditos, en los dos sentidos (docs/PLAN-F11.md §3): cada pago con gasto apunta a un movimiento
- * que existe y lleva ese `creditId`; cada movimiento con `creditId` apunta a un crédito que lo tiene en alguna cuota;
- * y cada marca `credit` del import, a un crédito que existe.
- */
-function assertCreditLinks(
-  credits: readonly Credit[],
-  transactions: readonly Transaction[],
-  importRows: readonly ImportRow[],
-): void {
-  const txById = new Map(transactions.map((tx) => [tx.id, tx]));
-  const paidBy = new Map<string, Set<string>>();
-  for (const credit of credits) {
-    const ids = new Set<string>();
-    for (const item of credit.installments) {
-      if (item.payment?.kind !== 'transaction') continue;
-      const tx = txById.get(item.payment.transactionId);
-      if (tx === undefined || tx.creditId !== credit.id) throw new CorruptDataError('credits');
-      ids.add(tx.id);
-    }
-    paidBy.set(credit.id, ids);
-  }
-  for (const tx of transactions) {
-    if (tx.creditId === undefined) continue;
-    if (paidBy.get(tx.creditId)?.has(tx.id) !== true) throw new CorruptDataError('credits');
-  }
-  for (const mark of importRows) {
-    if (domain.isCreditMark(mark) && !paidBy.has(mark.creditId)) throw new CorruptDataError('importRows');
-  }
 }
 
 export interface VaultStoreOptions {
@@ -364,11 +339,11 @@ export class VaultStore {
     const accounts = await this.loadAll('accounts', this.accounts);
     const categories = await this.loadAll('categories', this.categories);
     const cards = await this.loadAll('cards', this.cards);
-    const transactions = await this.loadAll('transactions', this.transactions);
+    let transactions = await this.loadAll('transactions', this.transactions);
     const cardPayments = await this.loadAll('cardPayments', this.cardPayments);
     // Invariante: no hay pagos de resumen en una bóveda anterior a la versión 4 (F4c).
     if (settings.dataVersion < 4 && cardPayments.length > 0) throw new CorruptDataError('cardPayments');
-    const importRows = await this.loadAll('importRows', this.importRows);
+    let importRows = await this.loadAll('importRows', this.importRows);
     // Invariante: no hay filas importadas en una bóveda anterior a la versión 5 (F9).
     if (settings.dataVersion < 5 && importRows.length > 0) throw new CorruptDataError('importRows');
     const recurringRules = await this.loadAll('recurringRules', this.recurringRules);
@@ -388,14 +363,34 @@ export class VaultStore {
     const budgets = await this.loadAll('budgets', this.budgets);
     // Invariante: no hay presupuestos en una bóveda anterior a la versión 10 (F10).
     if (settings.dataVersion < 10 && budgets.length > 0) throw new CorruptDataError('budgets');
-    const credits = await this.loadAll('credits', this.credits);
+    let credits = await this.loadAll('credits', this.credits);
     // Invariantes de la versión 11 (F11): créditos, su marca en los movimientos y la decisión `credit`.
     if (settings.dataVersion < 11) {
       if (credits.length > 0) throw new CorruptDataError('credits');
       if (transactions.some((tx) => tx.creditId !== undefined)) throw new CorruptDataError('transactions');
       if (importRows.some((mark) => mark.decision === 'credit')) throw new CorruptDataError('importRows');
     }
-    assertCreditLinks(credits, transactions, importRows);
+    // Los enlaces a medias (por ejemplo, dos ventanas abiertas) se reparan en vez de dejar la bóveda sin abrir. La
+    // forma de cada registro ya se validó con su parser: lo que tiene forma inválida se sigue rechazando.
+    const repair = domain.repairCreditLinks(credits, transactions, importRows);
+    if (
+      repair.changedCredits.length > 0 ||
+      repair.changedTransactions.length > 0 ||
+      repair.removedImportRowIds.length > 0
+    ) {
+      // En solo lectura la reparación vale solo en memoria. Al restaurar, `load()` corre sobre la memoria del
+      // staging: lo restaurado ya queda reparado.
+      if (!this.readOnly) {
+        await this.persist([
+          ...(await Promise.all(repair.changedCredits.map((credit) => this.credits.preparePut(credit)))),
+          ...(await Promise.all(repair.changedTransactions.map((tx) => this.transactions.preparePut(tx)))),
+          ...repair.removedImportRowIds.map((id) => this.importRows.prepareDelete(id)),
+        ]);
+      }
+      credits = [...repair.credits];
+      transactions = [...repair.transactions];
+      importRows = [...repair.importRows];
+    }
 
     // Migración a la versión actual. Va después de cargar y validar todo y antes de emitir: ninguna
     // escritura de tarjetas puede ocurrir mientras `settings.dataVersion` siga siendo el viejo.
@@ -853,14 +848,18 @@ export class VaultStore {
         }
       }
 
+      const unpaidCredits = this.creditsUnpaidBy(deletedTransactionIds);
       const ops: WriteOp[] = [
         ...(await Promise.all(newTransactions.map((tx) => this.transactions.preparePut(tx)))),
         ...[...deletedTransactionIds].map((txId) => this.transactions.prepareDelete(txId)),
         ...(await Promise.all([...replacedMarks.values(), ...newMarks].map((item) => this.importRows.preparePut(item)))),
+        // Un gasto anulado que pagaba cuotas: esas cuotas vuelven a sin pagar en la misma escritura (F11).
+        ...(await Promise.all(unpaidCredits.map((credit) => this.credits.preparePut(credit)))),
       ];
       if (ops.length > 0) {
         await this.commit(ops, (current) => ({
           ...current,
+          credits: withReplaced(current.credits, unpaidCredits),
           transactions: [
             ...current.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
             ...newTransactions,
@@ -1059,15 +1058,19 @@ export class VaultStore {
       }
 
       const cardChanged = card !== original;
+      const unpaidCredits = this.creditsUnpaidBy(deletedTransactionIds);
       const ops: WriteOp[] = [
         ...(cardChanged ? [await this.cards.preparePut(card)] : []),
         ...(await Promise.all(newTransactions.map((tx) => this.transactions.preparePut(tx)))),
         ...[...deletedTransactionIds].map((txId) => this.transactions.prepareDelete(txId)),
         ...(await Promise.all([...replacedMarks.values(), ...newMarks].map((item) => this.importRows.preparePut(item)))),
+        // Un gasto anulado que pagaba cuotas: esas cuotas vuelven a sin pagar en la misma escritura (F11).
+        ...(await Promise.all(unpaidCredits.map((credit) => this.credits.preparePut(credit)))),
       ];
       if (ops.length > 0) {
         await this.commit(ops, (current) => ({
           ...current,
+          credits: withReplaced(current.credits, unpaidCredits),
           cards: cardChanged ? replaceById(current.cards, card) : current.cards,
           transactions: [
             ...current.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
@@ -1434,10 +1437,14 @@ export class VaultStore {
     };
   }
 
-  /** Los créditos con cuotas pagadas por ese movimiento, ya sin esos pagos. */
-  private creditsUnpaidBy(transactionId: string): Credit[] {
+  /**
+   * Los créditos con cuotas pagadas por alguno de esos movimientos, ya sin esos pagos. Acumula todos los borrados:
+   * dos gastos de un mismo lote pueden pagar cuotas del mismo crédito.
+   */
+  private creditsUnpaidBy(transactionIds: string | Iterable<string>): Credit[] {
+    const ids = typeof transactionIds === 'string' ? [transactionIds] : [...transactionIds];
     return this.snapshot.credits.flatMap((credit) => {
-      const next = domain.unpayTransaction(credit, transactionId);
+      const next = ids.reduce((current, id) => domain.unpayTransaction(current, id), credit);
       return next === credit ? [] : [next];
     });
   }

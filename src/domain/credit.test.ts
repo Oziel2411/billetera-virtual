@@ -24,6 +24,7 @@ import {
   parseLocalDate,
   parseTransaction,
   payInstallments,
+  repairCreditLinks,
   scheduleFrom,
   todayIn,
   unpayInstallment,
@@ -379,5 +380,29 @@ describe('forma guardada', () => {
     ]) {
       expect(() => parseImportRow(bad)).toThrow(InvalidEntityError);
     }
+  });
+});
+
+describe('repairCreditLinks (revisión de F11b)', () => {
+  it('sin problemas no cambia nada', () => {
+    const paid = pay(heladera(), [1]);
+    const result = repairCreditLinks([paid.credit], [paid.transaction], []);
+    expect(result.changedCredits).toStrictEqual([]);
+    expect(result.changedTransactions).toStrictEqual([]);
+    expect(result.removedImportRowIds).toStrictEqual([]);
+    expect(result.credits[0]).toBe(paid.credit);
+  });
+
+  it('un gasto que paga una cuota sin la marca la recupera; uno de otro crédito deja la cuota sin pagar', () => {
+    const paid = pay(heladera(), [1]);
+    const bare = Object.fromEntries(
+      Object.entries(paid.transaction).filter(([name]) => name !== 'creditId' && name !== 'creditInstallment'),
+    ) as Transaction;
+    const fixed = repairCreditLinks([paid.credit], [bare], []);
+    expect(fixed.transactions[0]).toMatchObject({ creditId: ID, creditInstallment: 1 });
+    const foreign = repairCreditLinks([paid.credit], [{ ...paid.transaction, creditId: 'otro' }], []);
+    expect(foreign.credits[0]?.installments[0]?.payment).toBeUndefined();
+    expect(Object.hasOwn(foreign.transactions[0] ?? {}, 'creditId')).toBe(false);
+    expect(foreign.transactions).toHaveLength(1);
   });
 });

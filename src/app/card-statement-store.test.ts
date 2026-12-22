@@ -387,3 +387,40 @@ describe('R4b: el resumen anterior y el pago mínimo', () => {
     expect((await anyRepo(adapter, 'settings').get(SETTINGS_ID))?.['dataVersion']).toBe(11);
   });
 });
+
+describe('importCardStatement y créditos (F11)', () => {
+  it('Anular la compra de un gasto que pagaba una cuota: la cuota vuelve a sin pagar y la bóveda reabre', async () => {
+    const { store, name, card } = await openStore();
+    const credit = await store.createCredit(
+      {
+        provider: 'Mercado Crédito',
+        description: 'Ejemplo',
+        categoryId: groceriesId,
+        currency: 'ARS',
+        purchaseDate: '2026-11-01',
+        count: 2,
+        amount: { kind: 'installment', amountMinor: 2_500_00 },
+        firstDue: '2026-11-10',
+      },
+      new Date('2026-11-20T15:00:00Z'),
+    );
+    const refunded = await store.createTransaction({
+      date: '2026-11-10',
+      amountMinor: 2_500_00,
+      currency: 'ARS',
+      categoryId: groceriesId,
+      source: { kind: 'card', cardId: card.id, installments: 1 },
+      note: '',
+    });
+    await store.linkInstallment(credit.id, 1, refunded.id);
+    const statement = statementOf([{ date: '21-11-26', reference: 'DEVOLUCION EJEMPLO', voucher: '000333', ars: -2_500_00 }]);
+    await store.importCardStatement(
+      inputFor(card, store, statement, [{ kind: 'cancel-purchase', line: line(statement, 0), transactionId: refunded.id }]),
+    );
+    expect(store.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+    const other = new VaultStore(reopen(name), key);
+    await other.load();
+    expect(other.getSnapshot().transactions.some((tx) => tx.id === refunded.id)).toBe(false);
+    expect(other.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+  });
+});

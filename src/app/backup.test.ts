@@ -787,9 +787,12 @@ describe('versiones de datos (payloads armados a mano)', () => {
     expect(store.getSnapshot().transactions).toStrictEqual([handCreditTx]);
   });
 
-  it('v11 con un enlace roto (el gasto de la cuota no está) → no se restaura', async () => {
-    const text = await sealHand(handPayload(11, { ...v10Base, credits: [handCredit] }));
-    await expect(attempt(text, freshDb().adapter)).rejects.toThrow();
+  it('v11 con un enlace roto (el gasto de la cuota no está) → se restaura reparado: la cuota queda sin pagar', async () => {
+    const staged = await stageBackupWithKey(await sealHand(handPayload(11, { ...v10Base, credits: [handCredit] })), key);
+    const { store } = await restoreFresh(staged);
+    const restored = store.getSnapshot().credits[0];
+    expect(restored?.installments[0]?.payment).toBeUndefined();
+    expect(restored?.installments[1]?.payment).toStrictEqual({ kind: 'none', date: '2027-02-15' });
   });
 
   it('v12 → UnsupportedDataVersionError', async () => {

@@ -365,29 +365,91 @@ describe('VaultStore: versión 11 (F11)', () => {
     }
   });
 
-  it('un enlace roto en cualquiera de los dos sentidos → CorruptDataError', async () => {
-    // El pago apunta a un movimiento que no existe.
-    {
-      const { store, adapter, name } = await openStore();
-      const credit = await store.createCredit(HELADERA, NOW);
-      const { transaction } = await store.payInstallments(credit.id, [1], { date: '2027-01-15', accountId: MP });
-      await adapter.transaction([{ type: 'delete', store: 'transactions', id: transaction.id }]);
-      await expect(new VaultStore(reopen(name), key).load()).rejects.toThrow(CorruptDataError);
-    }
-    // El movimiento dice ser de un crédito que no lo tiene.
-    {
-      const { store, adapter, name } = await openStore();
-      const credit = await store.createCredit(HELADERA, NOW);
-      const { transaction } = await store.payInstallments(credit.id, [1], { date: '2027-01-15', accountId: MP });
-      await anyRepo(adapter, 'transactions').put({ ...transaction, id: '99999999-0000-4000-8000-000000000704' });
-      await expect(new VaultStore(reopen(name), key).load()).rejects.toThrow(CorruptDataError);
-    }
-    // Una marca credit apunta a un crédito que no existe.
-    {
-      const { store, adapter, name } = await openStore();
-      const credit = await store.createCredit(HELADERA, NOW, creditRow().key);
-      await adapter.transaction([{ type: 'delete', store: 'credits', id: credit.id }]);
-      await expect(new VaultStore(reopen(name), key).load()).rejects.toThrow(CorruptDataError);
-    }
+  it('reparación: una cuota pagada con un gasto que no existe vuelve a sin pagar, y se guarda', async () => {
+    const { store, adapter, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW);
+    const { transaction } = await store.payInstallments(credit.id, [1], { date: '2027-01-15', accountId: MP });
+    await adapter.transaction([{ type: 'delete', store: 'transactions', id: transaction.id }]);
+    const repaired = await reload(name);
+    expect(repaired.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+    // Quedó guardado: una tercera apertura no tiene nada que reparar y ve lo mismo.
+    const writes: unknown[] = [];
+    const spy = reopen(name);
+    const original = spy.transaction.bind(spy);
+    spy.transaction = (ops) => { writes.push(ops); return original(ops); };
+    const third = new VaultStore(spy, key);
+    await third.load();
+    expect(writes).toStrictEqual([]);
+    expect(third.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+  });
+
+  it('reparación: un gasto con creditId cuya cuota está sin pagar se vuelve a vincular; si no se puede, pierde la marca', async () => {
+    const { store, adapter, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW);
+    const { transaction } = await store.payInstallments(credit.id, [1], { date: '2027-01-15', accountId: MP });
+    // Otro gasto que dice pagar la cuota 2 (sin pagar) y otro que dice pagar la 1 (ya pagada por otro).
+    const toLink = { ...transaction, id: '99999999-0000-4000-8000-000000000704', creditInstallment: 2, date: '2027-02-15' };
+    const orphan = { ...transaction, id: '99999999-0000-4000-8000-000000000705', creditInstallment: 1 };
+    await anyRepo(adapter, 'transactions').put(toLink);
+    await anyRepo(adapter, 'transactions').put(orphan);
+    const repaired = (await reload(name)).getSnapshot();
+    expect(repaired.credits[0]?.installments[1]?.payment).toStrictEqual({ kind: 'transaction', date: '2027-02-15', transactionId: toLink.id, linked: true });
+    const kept = repaired.transactions.find((tx) => tx.id === orphan.id);
+    expect(kept).toBeDefined();
+    expect(Object.hasOwn(kept ?? {}, 'creditId')).toBe(false);
+    expect(repaired.transactions).toHaveLength(3);
+  });
+
+  it('reparación: una marca credit que apunta a un crédito que no existe se borra y la fila vuelve a pendientes', async () => {
+    const { store, adapter, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW, creditRow().key);
+    await adapter.transaction([{ type: 'delete', store: 'credits', id: credit.id }]);
+    expect((await reload(name)).getSnapshot().importRows).toStrictEqual([]);
+  });
+
+  it('reparación en solo lectura: vale en memoria y el adapter no se toca', async () => {
+    const { store, adapter, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW);
+    const { transaction } = await store.payInstallments(credit.id, [1], { date: '2027-01-15', accountId: MP });
+    await adapter.transaction([{ type: 'delete', store: 'transactions', id: transaction.id }]);
+    const viewer = new VaultStore(reopen(name), key, { readOnly: true });
+    await viewer.load();
+    expect(viewer.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+    // En disco sigue el pago roto: la próxima apertura normal lo repara.
+    const raw = await anyRepo(adapter, 'credits').get(credit.id);
+    expect(JSON.stringify(raw)).toContain(transaction.id);
+  });
+
+  it('dos ventanas: una borra con el estado viejo un gasto que la otra vinculó a una cuota; la bóveda sigue abriendo', async () => {
+    const { store, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW);
+    const manual = await store.createTransaction({
+      date: '2027-01-15', amountMinor: 5_800_000, currency: 'ARS', categoryId: HOGAR, source: { kind: 'account', accountId: MP }, note: '',
+    });
+    const stale = await reload(name); // la otra ventana, abierta antes de vincular
+    await store.linkInstallment(credit.id, 1, manual.id);
+    await stale.deleteTransaction(manual.id);
+    const after = await reload(name);
+    expect(after.getSnapshot().transactions.some((tx) => tx.id === manual.id)).toBe(false);
+    expect(after.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+  });
+
+  it('importBatch, "Anular el gasto": si el gasto pagaba una cuota, la cuota vuelve a sin pagar en la misma escritura', async () => {
+    const { store, name } = await openStore();
+    const credit = await store.createCredit(HELADERA, NOW);
+    const at = '2027-01-15T10:00:00.000-04:00';
+    const [purchase] = parseMpReport(mpReportTextV2([{ id: '900000000501', amount: '-58000.00', at }])).rows;
+    if (purchase === undefined) throw new Error('sin fila');
+    await store.importBatch({ accountId: MP, decisions: [{ kind: 'create', rows: [purchase], categoryId: HOGAR, note: '' }] });
+    const imported = store.getSnapshot().importRows[0];
+    const txId = imported?.transactionId ?? '';
+    await store.linkInstallment(credit.id, 1, txId);
+    const [refund] = parseMpReport(mpReportTextV2([{ id: '900000000501', type: 'REFUND', amount: '58000.00', at: '2027-01-16T10:00:00.000-04:00' }])).rows;
+    if (refund === undefined || imported === undefined) throw new Error('sin fila');
+    await store.importBatch({ accountId: MP, decisions: [{ kind: 'cancel-purchase', row: refund, purchaseMarkId: imported.id }] });
+    expect(store.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
+    const after = await reload(name);
+    expect(after.getSnapshot().transactions.some((tx) => tx.id === txId)).toBe(false);
+    expect(after.getSnapshot().credits[0]?.installments[0]?.payment).toBeUndefined();
   });
 });

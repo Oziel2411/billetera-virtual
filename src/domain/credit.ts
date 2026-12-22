@@ -2,6 +2,7 @@
 // La compra no crea un gasto: cada cuota pagada crea uno (o se vincula a uno), con `creditId` (D2 y D4).
 import type { Account } from './account';
 import type { Category } from './category';
+import type { ImportRow } from './import-row';
 import { compareDates, dateIn, daysBetween, isLocalDate, monthOf, parseLocalDate, shiftMonth } from './dates';
 import type { LocalDate } from './dates';
 import { DEFAULT_ACCOUNTS } from './defaults';
@@ -618,4 +619,86 @@ export function expensesLikePurchase(
       amounts.includes(tx.amountMinor) &&
       Math.abs(daysBetween(purchaseDate, tx.date)) <= CREDIT_MATCH_DAYS,
   );
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Reparación de los enlaces (revisión de F11b)
+
+export interface CreditLinksRepair {
+  readonly credits: readonly Credit[];
+  readonly transactions: readonly Transaction[];
+  readonly importRows: readonly ImportRow[];
+  /** Lo que cambió, para guardarlo en una sola escritura. Vacío si todo estaba bien. */
+  readonly changedCredits: readonly Credit[];
+  readonly changedTransactions: readonly Transaction[];
+  readonly removedImportRowIds: readonly string[];
+}
+
+/**
+ * Repara los enlaces a medias entre créditos, gastos y marcas del import (por ejemplo, dos ventanas que escribieron
+ * con un estado viejo). Nunca borra un gasto:
+ * 1. Una cuota pagada con un gasto que no existe, o que es de otro crédito, vuelve a sin pagar.
+ * 2. Un gasto que paga una cuota pero no lleva la marca (sin `creditId`) la recupera.
+ * 3. Un gasto con `creditId` que ninguna cuota de ese crédito tiene se vuelve a vincular a su cuota, si existe y está
+ *    sin pagar (como "Ya está cargado": deshacerlo no lo borra). Si no se puede, pierde la marca y queda como gasto.
+ * 4. Una marca \`credit\` del import que apunta a un crédito que no existe se borra: la fila vuelve a pendientes.
+ */
+export function repairCreditLinks(
+  credits: readonly Credit[],
+  transactions: readonly Transaction[],
+  importRows: readonly ImportRow[],
+): CreditLinksRepair {
+  const txById = new Map(transactions.map((tx) => [tx.id, tx]));
+  const changedTx = new Map<string, Transaction>();
+  const currentTx = (id: string): Transaction | undefined => changedTx.get(id) ?? txById.get(id);
+
+  // 1 y 2: desde las cuotas.
+  const afterPayments = credits.map((credit) => {
+    let next = credit;
+    for (const item of credit.installments) {
+      if (item.payment?.kind !== 'transaction') continue;
+      const tx = currentTx(item.payment.transactionId);
+      if (tx === undefined || (tx.creditId !== undefined && tx.creditId !== credit.id)) {
+        next = replaceInstallments(next, [withoutPayment(item)]);
+      } else if (tx.creditId === undefined) {
+        changedTx.set(tx.id, { ...tx, creditId: credit.id, creditInstallment: item.number });
+      }
+    }
+    return next;
+  });
+
+  // 3: desde los gastos.
+  const creditById = new Map(afterPayments.map((credit) => [credit.id, credit]));
+  for (const original of transactions) {
+    const tx = currentTx(original.id) ?? original;
+    if (tx.creditId === undefined) continue;
+    const credit = creditById.get(tx.creditId);
+    const pays = credit?.installments.some(
+      (item) => item.payment?.kind === 'transaction' && item.payment.transactionId === tx.id,
+    );
+    if (pays === true) continue;
+    const item = credit?.installments.find((candidate) => candidate.number === tx.creditInstallment);
+    if (credit !== undefined && item !== undefined && item.payment === undefined) {
+      const payment: InstallmentPayment = { kind: 'transaction', date: tx.date, transactionId: tx.id, linked: true };
+      creditById.set(credit.id, replaceInstallments(credit, [{ ...item, payment }]));
+      continue;
+    }
+    changedTx.set(tx.id, omitKey(omitKey(tx, 'creditId'), 'creditInstallment'));
+  }
+
+  const repaired = credits.map((credit) => creditById.get(credit.id) ?? credit);
+  const changedCredits = repaired.filter((credit, index) => credit !== credits[index]);
+  // 4: marcas que apuntan a un crédito que no existe.
+  const removedImportRowIds = importRows
+    .filter((mark) => mark.decision === 'credit' && (mark.creditId === undefined || !creditById.has(mark.creditId)))
+    .map((mark) => mark.id);
+  const removed = new Set(removedImportRowIds);
+  return {
+    credits: repaired,
+    transactions: transactions.map((tx) => changedTx.get(tx.id) ?? tx),
+    importRows: importRows.filter((mark) => !removed.has(mark.id)),
+    changedCredits,
+    changedTransactions: [...changedTx.values()],
+    removedImportRowIds,
+  };
 }
