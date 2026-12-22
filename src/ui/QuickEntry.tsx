@@ -15,10 +15,20 @@ import {
   suggestSource,
 } from '../app';
 import type { Draft, VaultSnapshot, VaultStore } from '../app';
-import { budgetAlert, formatDayLabel, formatMonthLabel, formatMoney, isLocalDate, statementFor, todayIn } from '../domain';
+import {
+  DEFAULT_CREDIT_PROVIDER,
+  budgetAlert,
+  formatDayLabel,
+  formatMonthLabel,
+  formatMoney,
+  isLocalDate,
+  statementFor,
+  todayIn,
+} from '../domain';
 import type { CategoryKind, Currency, Transaction, TransactionSource } from '../domain';
+import { fullDate } from './credit-text';
 import { alertLines } from './budget-text';
-import { draftErrorMessage, transactionErrorMessage } from './error-messages';
+import { creditErrorMessage, draftErrorMessage, transactionErrorMessage } from './error-messages';
 import { describeInstallments } from './installments-text';
 
 /** Cargar uno nuevo, o editar uno existente con el mismo formulario. */
@@ -72,6 +82,9 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
   const [status, setStatus] = useState<string | null>(null);
   /** F10: cuánto lleva el presupuesto de lo recién guardado (docs/PLAN-F10.md, decisión 9). */
   const [budgetNote, setBudgetNote] = useState<readonly string[]>([]);
+  /** F11 (D10): "Mercado Crédito" en "Pagado con". Guardar crea un crédito, no un gasto. */
+  const [creditMode, setCreditMode] = useState(false);
+  const [firstDue, setFirstDue] = useState('');
   const savingRef = useRef(false);
 
   // Al editar, lo archivado que ya usa el movimiento sigue en las listas.
@@ -88,7 +101,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
 
   const previewCurrency = currencyOf(draft);
   const previewMinor = previewAmount(draft.amountText);
-  const isCard = draft.source?.kind === 'card';
+  const isCard = draft.source?.kind === 'card' || creditMode;
   const installmentAmounts = isCard ? previewInstallments(draft.amountText, draft.installmentsText) : null;
   const baseMoney =
     previewMinor !== null && previewCurrency !== null
@@ -113,7 +126,8 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
   }
 
   function chooseSource(source: TransactionSource): void {
-    if (sameSource(draft.source, source)) return;
+    if (creditMode) setCreditMode(false);
+    if (sameSource(draft.source, source) && !creditMode) return;
     setShowOtherInstallments(false);
     update({ source, currency: 'ARS', installmentsText: '1' });
   }
@@ -139,6 +153,47 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     if (editing === null) update({ date: null });
   }
 
+  function chooseCredit(): void {
+    if (creditMode) return;
+    setCreditMode(true);
+    setShowOtherInstallments(false);
+    update({ currency: 'ARS', installmentsText: '1' });
+  }
+
+  /** D10: con Mercado Crédito, el monto es el total y se reparte en las cuotas; la compra no crea un gasto. */
+  async function saveCredit(): Promise<void> {
+    const amountMinor = previewAmount(draft.amountText);
+    const count = parseInstallments(draft.installmentsText);
+    if (amountMinor === null || amountMinor < 1) { setError('Escribí el monto.'); return; }
+    if (draft.categoryId === null) { setError('Elegí una categoría.'); return; }
+    if (count === null) { setError('Elegí entre 1 y 72 cuotas.'); return; }
+    if (!isLocalDate(firstDue)) { setError('Escribí cuándo vence la primera cuota, como la muestra Mercado Pago.'); return; }
+    try {
+      const credit = await store.createCredit(
+        {
+          provider: DEFAULT_CREDIT_PROVIDER,
+          description: draft.note,
+          categoryId: draft.categoryId,
+          currency: 'ARS',
+          purchaseDate: draft.date ?? todayIn(new Date()),
+          count,
+          amount: { kind: count === 1 ? 'installment' : 'total', amountMinor },
+          firstDue,
+        },
+        new Date(),
+      );
+      const first = credit.installments[0];
+      const amount = formatMoney({ amountMinor: first?.amountMinor ?? amountMinor, currency: 'ARS' });
+      const how = count === 1 ? `1 cuota de ${amount}` : `${String(count)} cuotas, la primera de ${amount}`;
+      setStatus(`Guardado como crédito: ${how}, vence el ${first === undefined ? '' : fullDate(first.due)}. Cada cuota cuenta cuando la confirmás.`);
+      setDraft((current) => ({ ...current, amountText: '', categoryId: null, note: '', date: null, installmentsText: '1' }));
+      setFirstDue('');
+      setShowDate(false);
+    } catch (e) {
+      setError(creditErrorMessage(e));
+    }
+  }
+
   async function save(): Promise<void> {
     if (savingRef.current) return;
     savingRef.current = true;
@@ -147,6 +202,10 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
     setStatus(null);
     setBudgetNote([]);
     try {
+      if (creditMode && mode.kind === 'create') {
+        await saveCredit();
+        return;
+      }
       const result = buildTransactionInput(draft, snapshot.accounts, snapshot.cards, new Date());
       if (!result.ok) {
         setError(draftErrorMessage(result.error));
@@ -224,6 +283,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
       source: sourceForKind(kind, draft.source, snapshot.transactions, snapshot.accounts),
       installmentsText: '1',
     });
+    setCreditMode(false);
     setShowOtherInstallments(false);
   }
 
@@ -299,7 +359,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
             key={item.id}
             type="button"
             className="chip"
-            aria-pressed={draft.source?.kind === 'account' && draft.source.accountId === item.id}
+            aria-pressed={!creditMode && draft.source?.kind === 'account' && draft.source.accountId === item.id}
             onClick={() => { chooseSource({ kind: 'account', accountId: item.id }); }}
           >
             {item.name}
@@ -311,15 +371,28 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
             key={item.id}
             type="button"
             className="chip"
-            aria-pressed={draft.source?.kind === 'card' && draft.source.cardId === item.id}
+            aria-pressed={!creditMode && draft.source?.kind === 'card' && draft.source.cardId === item.id}
             onClick={() => { chooseSource({ kind: 'card', cardId: item.id, installments: 1 }); }}
           >
             <Icon name="credit-card" /> {item.name}
           </button>
         ))}
+        {draft.kind === 'expense' && editing === null && (
+          <button type="button" className="chip" aria-pressed={creditMode} onClick={chooseCredit}>
+            <Icon name="banknote" /> {DEFAULT_CREDIT_PROVIDER}
+          </button>
+        )}
       </div>
 
-      {draft.source?.kind === 'card' && (
+      {creditMode && (
+        <label className="field credit-first-due">
+          <span>Vence la primera cuota</span>
+          <input type="date" value={firstDue} onChange={(event) => { setFirstDue(event.target.value); setError(null); }} />
+          <span className="hint">Copiala de Mercado Pago. La compra no se cuenta ahora: cada cuota cuenta cuando la confirmás.</span>
+        </label>
+      )}
+
+      {draft.source?.kind === 'card' && !creditMode && (
         <div className="chips" role="group" aria-label="Moneda de la compra">
           {(['ARS', 'USD'] as const).map((code) => (
             <button
@@ -335,7 +408,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
         </div>
       )}
 
-      {draft.source?.kind === 'card' && (
+      {(draft.source?.kind === 'card' || creditMode) && (
         <div className="chips" role="group" aria-label="Cuotas">
           <button
             type="button"

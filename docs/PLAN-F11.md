@@ -20,7 +20,7 @@
 > Estado al 21/12/2026:
 > - **Base:** `main` en `984c76f` (F0 a F10, R1 a R4 y la pantalla de Tarjetas), con `DATA_VERSION` 10.
 > - **Decisiones:** las 17, **aprobadas por el usuario** el 22/12 ("Sí, las apruebo"), tal como están (§1).
-> - **Implementado** en la rama `claude/f11-vencimientos-creditos-2d8f25`: D17 y B1 (dominio de créditos). Los desvíos están en el §10.
+> - **Implementado** en la rama `claude/f11-vencimientos-creditos-2d8f25`: D17, B1, B2 y B3 (F11a, los avisos, la hizo otra sesión). Los desvíos están en el §10.
 > - **Verificaciones:** contestadas el 21/12 V1 y V3 a V8. El 22/12 se contestaron V9 y V10 (la compra con Mercado Crédito aparece en el CSV como una entrada `consumer_credits`, y son compras del usuario), V2 en parte, y se abrió V11 (§0). Con las respuestas cambiaron D1, D3, D4, D6, D9, D10, D12, D13, D14 y D15, y se sumó D17 (ver los "Cambios" al final del §0).
 
 ---
@@ -459,3 +459,48 @@ Como el total es mediano (unas 2.000 líneas con tests), también la puede hacer
 7. **La fecha de compra** puede ser de hasta 10 años atrás, contados por mes. El total de un crédito no puede pasar de `MAX_AMOUNT_MINOR`.
 8. **`IMPORT_DECISIONS` ya acepta `credit`,** pero el invariante de `load()` para versiones viejas es de B2. **B1 no se publica sin B2.**
 9. Nada de B1 toca `vault-store.ts`.
+
+### B2 (store v11 y backup)
+1. **Auxiliares privados en `vault-store.ts`:** `creditMark`, `deleteTransactionOps`, `withoutTransaction` y `creditsUnpaidBy` no escriben nada: solo calculan o arman operaciones. Están en la lista `READS` de `read-only.test.ts`.
+2. **`unmarkImportRow` también acepta la decisión `credit`:** el crédito queda, igual que el gasto con "Ya lo cargué".
+3. **El control de `consumer_credits` en `importBatch`:** las decisiones `create` y `match` de esas filas dan `ImportBatchError` con `invalid-credit`.
+4. **`createCredit(input, now, importKey?)` y `linkImportToCredit(key, creditId)`** guardan la marca `credit` del import fuera de `importBatch`, en el momento.
+
+### B3 (pantallas)
+1. **Avisos:**
+   - `DuesInput.credits` es opcional;
+   - `DuesCount` suma `confirm`;
+   - el aviso dice, por ejemplo, "1 vencido, 1 cuota para confirmar y 2 en los próximos 5 días".
+2. **Cargar:** con **Mercado Crédito** en "Pagado con", el monto es el **total** y se reparte en las cuotas, como con la tarjeta. La nota pasa a ser la descripción. No se puede editar un gasto para pasarlo a crédito.
+3. **Import:** la pista de `consumer_credits` pasa a "Cargala como crédito o ignorala". El formulario de "Cargar como crédito" es el mismo `CreditForm` de Tarjetas.
+4. **Historial:** la fila dice "· Cuota de un crédito". Al borrarla, dice "La cuota vuelve a quedar sin pagar".
+5. **"Pagar varias" elige "Hasta la cuota",** siempre desde la próxima sin pagar y de forma consecutiva.
+6. **Un crédito en dólares** se paga con una cuenta en dólares. Si no hay ninguna, "Confirmar" queda deshabilitado.
+7. **No hay aviso de "Ojo:" del presupuesto en Cargar** al guardar un crédito, porque la compra no es un gasto. Sí aparece al confirmar una cuota.
+
+### Verificado en el navegador (22/12, datos inventados, 375×812 y 320×700)
+- **Cargar con Mercado Crédito, 1 cuota:**
+  - sin la fecha de la primera cuota, no guarda;
+  - con una primera cuota anterior a la compra, da `invalid-credit`;
+  - con una fecha válida, guarda: "Guardado como crédito: 1 cuota de $ 3.000,00, vence el 10/01/2027".
+- **Crédito de 3 cuotas en Tarjetas,** con la primera vencida:
+  - la lista y el aviso de Cargar dicen "¿Se debitó?" y "1 cuota para confirmar";
+  - "Confirmar" propone la fecha del vencimiento y "Desde Mercado Pago";
+  - después de confirmar, la cuota sale de los avisos.
+- **"Pagar varias" con "Me cobraron menos":** rechaza un monto igual a lo anotado, muestra "Ahorraste $ 16.000,00" y crea un solo gasto.
+- **"Deshacer el pago" del grupo:** las dos cuotas vuelven a pendientes y el gasto desaparece del Historial.
+- **Import de un CSV inventado del formato nuevo:**
+  - "Ya está cargado como crédito" con un crédito existente;
+  - "Cargar como crédito", con la fecha y el monto ya puestos;
+  - "Ya lo cargué" para la salida del pago de una cuota;
+  - después de guardar, no queda nada pendiente.
+- Sin desborde horizontal, sin botones de menos de 44 px y sin errores en la consola.
+
+### Sin verificar
+- **Exportar y restaurar un backup en el navegador:** descargaría un archivo en la computadora, y no lo hice sin el OK del usuario. Lo cubren los tests de `backup.test.ts`:
+  - v10 en los formatos 1 y 2;
+  - v11 con un crédito con dos cuotas pagadas;
+  - un enlace roto.
+- **El modo consulta en el navegador:** lo cubre `read-only.test.ts`.
+- **Todo en el iPhone.**
+- **Bóveda de prueba:** quedó una, con datos inventados, en el IndexedDB del panel del navegador (origen `localhost:5198`).

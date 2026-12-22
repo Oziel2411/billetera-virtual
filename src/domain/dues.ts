@@ -1,6 +1,8 @@
 // Vencimientos (docs/PLAN-F11.md, D11 a D13): qué vence, cuándo y en qué estado. Puro: "hoy" viene de afuera.
 import type { Card } from './card';
 import type { Category } from './category';
+import { creditLabel } from './credit';
+import type { Credit } from './credit';
 import { compareDates, daysBetween, formatMonthLabel, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
 import type { Currency } from './money';
@@ -81,6 +83,8 @@ export interface DuesInput {
   readonly cardPayments: readonly CardPayment[];
   readonly recurringRules: readonly RecurringRule[];
   readonly categories: readonly Category[];
+  /** Los créditos (F11b). Sin ellos, no hay cuotas en la lista. */
+  readonly credits?: readonly Credit[];
 }
 
 /** Un vencimiento sin su estado, que depende de hoy y de la ventana. */
@@ -139,7 +143,31 @@ function recurringDues(input: DuesInput, today: LocalDate): RawDue[] {
   return dues;
 }
 
-function stateFor(days: number, windowDays: number): DueState {
+/**
+ * Las cuotas sin pagar de los créditos (D11). Una cuota que ya venció (o vence hoy) no está "vencida": el proveedor
+ * la debita solo, y queda para confirmar (D12).
+ */
+function creditDues(input: DuesInput): RawDue[] {
+  const dues: RawDue[] = [];
+  for (const credit of input.credits ?? []) {
+    const total = credit.installments.length;
+    for (const item of credit.installments) {
+      if (item.payment !== undefined) continue;
+      dues.push({
+        kind: 'credit',
+        id: credit.id,
+        ref: String(item.number),
+        date: item.due,
+        amounts: { ARS: credit.currency === 'ARS' ? item.amountMinor : 0, USD: credit.currency === 'USD' ? item.amountMinor : 0 },
+        label: `${creditLabel(credit, input.categories)} · cuota ${String(item.number)} de ${String(total)}`,
+      });
+    }
+  }
+  return dues;
+}
+
+function stateFor(kind: DueKind, days: number, windowDays: number): DueState {
+  if (kind === 'credit' && days <= 0) return 'confirm';
   if (days < 0) return 'overdue';
   if (days === 0) return 'today';
   return days <= windowDays ? 'soon' : 'later';
@@ -150,7 +178,7 @@ const KIND_ORDER: Record<DueKind, number> = { card: 0, credit: 1, recurring: 2 }
 /**
  * Lo vencido y lo que vence de hoy a `horizonDays` días, por fecha (lo vencido más viejo, primero) y, a
  * igual fecha, tarjetas, créditos y recurrentes. Puede lanzar RangeError si un total desborda.
- * Los créditos (F11b) se suman acá con otra función como `cardDues`.
+ * Una cuota que ya venció (para confirmar) queda arriba, con lo vencido.
  */
 export function upcomingDues(
   input: DuesInput,
@@ -158,10 +186,10 @@ export function upcomingDues(
   windowDays: number,
   horizonDays: number = DUES_HORIZON_DAYS,
 ): DueItem[] {
-  return [...cardDues(input, today), ...recurringDues(input, today)]
+  return [...cardDues(input, today), ...creditDues(input), ...recurringDues(input, today)]
     .map((due): DueItem => {
       const days = daysBetween(today, due.date);
-      return { ...due, days, state: stateFor(days, windowDays) };
+      return { ...due, days, state: stateFor(due.kind, days, windowDays) };
     })
     .filter((item) => item.days <= horizonDays)
     .sort(
@@ -175,13 +203,16 @@ export function upcomingDues(
 
 export interface DuesCount {
   readonly overdue: number;
+  /** Cuotas de créditos que ya vencieron y hay que confirmar ("¿Se debitó?", D12). */
+  readonly confirm: number;
   /** Lo que vence hoy o dentro de la ventana. */
   readonly soon: number;
 }
 
-/** Lo que cuenta el aviso de Cargar (D13). `null` si no hay nada vencido ni dentro de la ventana. */
+/** Lo que cuenta el aviso de Cargar (D13). `null` si no hay nada vencido, para confirmar ni dentro de la ventana. */
 export function duesBanner(items: readonly DueItem[]): DuesCount | null {
   const overdue = items.filter((item) => item.state === 'overdue').length;
+  const confirm = items.filter((item) => item.state === 'confirm').length;
   const soon = items.filter((item) => item.state === 'today' || item.state === 'soon').length;
-  return overdue === 0 && soon === 0 ? null : { overdue, soon };
+  return overdue === 0 && confirm === 0 && soon === 0 ? null : { overdue, confirm, soon };
 }

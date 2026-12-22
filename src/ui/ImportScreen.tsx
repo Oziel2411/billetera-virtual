@@ -5,6 +5,8 @@ import type { ImportDecisionInput, VaultSnapshot, VaultStore } from '../app';
 import {
   DEFAULT_ACCOUNTS,
   classifyRows,
+  creditLabel,
+  creditsMatchingPurchase,
   formatDayLabel,
   formatMoney,
   isConsumerCredit,
@@ -13,10 +15,12 @@ import {
 } from '../domain';
 import type { Category, GaliciaStatement, LocalDate, MpReport, MpRow, PendingRow, ProcessedRow } from '../domain';
 import { CardStatementImport } from './CardStatementImport';
+import { CreditForm } from './CreditsSection';
 import {
   importBatchErrorMessage,
   importFileErrorMessage,
   statementFileErrorMessage,
+  creditErrorMessage,
   unmarkErrorMessage,
 } from './error-messages';
 import { decisionLabel, plural, rowHint } from './import-text';
@@ -86,6 +90,8 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
   const [yieldCategoryId, setYieldCategoryId] = useState<string | null>(null);
   const [accountChoice, setAccountChoice] = useState<string | null>(null);
   const [showProcessed, setShowProcessed] = useState(false);
+  /** F11 (D9): la fila de una compra con Mercado Crédito que se está cargando como crédito. */
+  const [creditFormKey, setCreditFormKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
@@ -281,6 +287,25 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
     }
   }
 
+  /** "Ya está cargado como crédito" (D9): se guarda en el momento, fila por fila. */
+  async function linkCredit(row: MpRow, creditId: string): Promise<void> {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await store.linkImportToCredit(row.key, creditId);
+      choose(row, null);
+      setStatus('La fila quedó vinculada al crédito.');
+    } catch (e) {
+      setError(creditErrorMessage(e));
+    } finally {
+      runningRef.current = false;
+      setBusy(false);
+    }
+  }
+
   async function unmark(item: ProcessedRow): Promise<void> {
     if (runningRef.current) return;
     runningRef.current = true;
@@ -470,6 +495,17 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                       const { row, refundOf } = item;
                       const choice = choices.get(row.key);
                       const consumerCredit = isConsumerCredit(row);
+                      // En el formato viejo no hay PAYMENT_METHOD: una entrada digital_currency puede serlo (D9).
+                      const maybeCredit =
+                        !consumerCredit &&
+                        row.direction === 'in' &&
+                        row.type === 'SETTLEMENT' &&
+                        row.paymentMethod === 'digital_currency' &&
+                        row.paymentMethodDetail === '';
+                      const creditMatches =
+                        consumerCredit || maybeCredit
+                          ? creditsMatchingPurchase(snapshot.credits, row.date, row.amountMinor, 'ARS')
+                          : [];
                       const categories = row.direction === 'out' ? expenseCategories : incomeCategories;
                       const candidates =
                         refundOf === null && !consumerCredit
@@ -535,7 +571,37 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                             </div>
                           ))}
 
+                          {maybeCredit && <p className="hint">¿Es una compra con Mercado Crédito?</p>}
+                          {creditMatches.map((credit) => (
+                            <div key={credit.id} className="import-match">
+                              <p>Parece «{creditLabel(credit, snapshot.categories)}», que ya cargaste como crédito.</p>
+                              <button
+                                type="button"
+                                className="chip"
+                                disabled={busy}
+                                onClick={() => {
+                                  void linkCredit(row, credit.id);
+                                }}
+                              >
+                                Ya está cargado como crédito
+                              </button>
+                            </div>
+                          ))}
+
                           <div className="import-row-actions">
+                            {(consumerCredit || maybeCredit) && (
+                              <button
+                                type="button"
+                                className={consumerCredit && creditMatches.length === 0 ? undefined : 'chip'}
+                                aria-expanded={creditFormKey === row.key}
+                                disabled={busy}
+                                onClick={() => {
+                                  setCreditFormKey(creditFormKey === row.key ? null : row.key);
+                                }}
+                              >
+                                Cargar como crédito
+                              </button>
+                            )}
                             {!consumerCredit && (
                               <select
                                 aria-label={`Categoría de la fila de las ${row.time}`}
@@ -566,6 +632,24 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                               Ignorar
                             </button>
                           </div>
+
+                          {creditFormKey === row.key && (
+                            <CreditForm
+                              snapshot={snapshot}
+                              store={store}
+                              initial={{ purchaseDate: row.date, amountMinor: row.amountMinor }}
+                              importKey={row.key}
+                              submitLabel="Guardar como crédito"
+                              onDone={() => {
+                                setCreditFormKey(null);
+                                choose(row, null);
+                                setStatus('La fila se cargó como crédito.');
+                              }}
+                              onCancel={() => {
+                                setCreditFormKey(null);
+                              }}
+                            />
+                          )}
 
                           {choice?.kind === 'category' && (
                             <label className="field">
@@ -628,7 +712,7 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                         <span className="import-row-amount">{signed(item.row)}</span>
                       </div>
                       <p className="hint">{decisionLabel(item.mark.decision)}</p>
-                      {(item.mark.decision === 'matched' || item.mark.decision === 'ignored') && (
+                      {(item.mark.decision === 'matched' || item.mark.decision === 'ignored' || item.mark.decision === 'credit') && (
                         <button
                           type="button"
                           className="secondary"

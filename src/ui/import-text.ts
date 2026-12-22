@@ -9,7 +9,7 @@ const SUB_UNITS: Readonly<Record<string, string>> = {
 };
 
 /** D9 de docs/PLAN-F11.md: una compra con Mercado Crédito no es un ingreso. */
-export const CONSUMER_CREDIT_HINT = 'Compra con Mercado Crédito: no es un ingreso. Dejala pendiente o ignorala';
+export const CONSUMER_CREDIT_HINT = 'Compra con Mercado Crédito: no es un ingreso. Cargala como crédito o ignorala';
 
 const PAYMENT_METHODS: Readonly<Record<string, string>> = {
   bank_transfer: 'Transferencia desde un banco',

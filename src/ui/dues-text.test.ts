@@ -16,10 +16,13 @@ describe('textos de los vencimientos', () => {
   });
 
   it('duesBannerText: vencidos, próximos, los dos o nada', () => {
-    expect(duesBannerText({ overdue: 1, soon: 2 }, 5)).toBe('Vencimientos: 1 vencido y 2 en los próximos 5 días');
-    expect(duesBannerText({ overdue: 2, soon: 0 }, 5)).toBe('Vencimientos: 2 vencidos');
-    expect(duesBannerText({ overdue: 0, soon: 1 }, 10)).toBe('Vencimientos: 1 en los próximos 10 días');
+    expect(duesBannerText({ overdue: 1, confirm: 0, soon: 2 }, 5)).toBe('Vencimientos: 1 vencido y 2 en los próximos 5 días');
+    expect(duesBannerText({ overdue: 2, confirm: 0, soon: 0 }, 5)).toBe('Vencimientos: 2 vencidos');
+    expect(duesBannerText({ overdue: 0, confirm: 0, soon: 1 }, 10)).toBe('Vencimientos: 1 en los próximos 10 días');
     expect(duesBannerText(null, 5)).toBeNull();
+    // F11b: las cuotas para confirmar.
+    expect(duesBannerText({ overdue: 1, confirm: 1, soon: 2 }, 5)).toBe('Vencimientos: 1 vencido, 1 cuota para confirmar y 2 en los próximos 5 días');
+    expect(duesBannerText({ overdue: 0, confirm: 3, soon: 0 }, 5)).toBe('Vencimientos: 3 cuotas para confirmar');
   });
 
   it('dueAmountText: solo las monedas con saldo', () => {

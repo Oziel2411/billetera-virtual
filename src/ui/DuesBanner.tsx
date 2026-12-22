@@ -15,16 +15,16 @@ interface DuesBannerProps {
  */
 export function DuesBanner({ snapshot, onOpen }: DuesBannerProps) {
   const today = todayIn(new Date());
-  const { cards, transactions, cardPayments, recurringRules, categories, dueNoticeDays } = snapshot;
+  const { cards, transactions, cardPayments, recurringRules, categories, credits, dueNoticeDays } = snapshot;
   const text = useMemo(() => {
     try {
-      const input = { cards, transactions, cardPayments, recurringRules, categories };
+      const input = { cards, transactions, cardPayments, recurringRules, categories, credits };
       return duesBannerText(duesBanner(upcomingDues(input, today, dueNoticeDays)), dueNoticeDays);
     } catch (e) {
       if (e instanceof RangeError) return null; // desborde: la lista dice "No disponible"
       throw e;
     }
-  }, [today, cards, transactions, cardPayments, recurringRules, categories, dueNoticeDays]);
+  }, [today, cards, transactions, cardPayments, recurringRules, categories, credits, dueNoticeDays]);
 
   if (text === null) return null;
   return (

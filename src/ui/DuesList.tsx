@@ -54,15 +54,15 @@ interface DuesListProps {
 /** "Próximos vencimientos" (docs/PLAN-F11.md, D13): lo vencido primero y después lo que viene, a 30 días. */
 export function DuesList({ snapshot, interactive, onOpenRecurring }: DuesListProps) {
   const today = todayIn(new Date());
-  const { cards, transactions, cardPayments, recurringRules, categories, dueNoticeDays } = snapshot;
+  const { cards, transactions, cardPayments, recurringRules, categories, credits, dueNoticeDays } = snapshot;
   const items = useMemo(() => {
     try {
-      return upcomingDues({ cards, transactions, cardPayments, recurringRules, categories }, today, dueNoticeDays);
+      return upcomingDues({ cards, transactions, cardPayments, recurringRules, categories, credits }, today, dueNoticeDays);
     } catch (e) {
       if (e instanceof RangeError) return null; // desborde
       throw e;
     }
-  }, [today, cards, transactions, cardPayments, recurringRules, categories, dueNoticeDays]);
+  }, [today, cards, transactions, cardPayments, recurringRules, categories, credits, dueNoticeDays]);
 
   function open(item: DueItem): void {
     if (item.kind === 'recurring') {

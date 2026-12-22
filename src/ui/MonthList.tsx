@@ -193,6 +193,7 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
           )}
           {sourceLabel(row, lookups)}
           {tx.recurringRuleId !== undefined && ' · Recurrente'}
+          {tx.creditId !== undefined && ' · Cuota de un crédito'}
         </span>
         {line !== null && <span className="tx-installments">{line}</span>}
       </div>
@@ -205,7 +206,9 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
           <span>
             {row.charges.length > 1
               ? `¿Borrar? Se borran las ${String(row.charges.length)} cuotas`
-              : '¿Borrar?'}
+              : tx.creditId !== undefined
+                ? '¿Borrar? La cuota vuelve a quedar sin pagar'
+                : '¿Borrar?'}
           </span>
           <button type="button" disabled={deleting.busy} onClick={() => void deleting.remove(tx.id)}>
             Sí

@@ -486,3 +486,13 @@ export function budgetErrorMessage(error: unknown): string {
   }
   return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
 }
+
+/** Errores al crear, pagar o borrar un crédito (F11). Nunca incluye `error.message`. */
+export function creditErrorMessage(error: unknown): string {
+  if (error instanceof ValidationError) {
+    if (error.code === 'not-found') return 'Ese crédito o esa cuota ya no existen.';
+    if (error.code === 'already-imported') return 'Esa fila del reporte ya está resuelta.';
+    return VALIDATION_MESSAGES[error.code];
+  }
+  return dataErrorMessage(error) ?? 'No se pudo guardar. Probá de nuevo.';
+}

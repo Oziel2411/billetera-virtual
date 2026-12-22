@@ -10,6 +10,7 @@ import {
   SETTINGS_ID,
   ValidationError,
   budgetLines,
+  classifyRows,
   isRecord,
   isYearMonth,
   monthSummary,
@@ -251,6 +252,20 @@ describe('VaultStore: créditos y el import de Mercado Pago (D9)', () => {
     expect(await codeOf(store.createCredit(HELADERA, NOW, row.key))).toBe('already-imported');
     expect(await codeOf(store.linkImportToCredit(row.key, credit.id))).toBe('already-imported');
     expect(store.getSnapshot().credits).toHaveLength(1);
+  });
+
+  it('al volver a abrir el reporte, una compra pendiente se carga como crédito y pasa a procesada', async () => {
+    const { store } = await openStore();
+    const report = parseMpReport(
+      mpReportTextV2([{ id: '920000000009', method: 'digital_currency', detail: 'consumer_credits', amount: '4500.00', at: '2026-12-14T18:00:00.000-04:00' }]),
+    );
+    expect(classifyRows(report, store.getSnapshot().importRows).pending).toHaveLength(1);
+    const row = report.rows[0];
+    if (row === undefined) throw new Error('sin fila');
+    await store.createCredit({ ...HELADERA, count: 1, amount: { kind: 'installment', amountMinor: row.amountMinor } }, NOW, row.key);
+    const again = classifyRows(report, store.getSnapshot().importRows);
+    expect(again.pending).toStrictEqual([]);
+    expect(again.processed.map((item) => item.mark.decision)).toStrictEqual(['credit']);
   });
 
   it('una fila ignorada vuelve a pendientes y después se puede cargar como crédito; una marca credit también se desmarca', async () => {

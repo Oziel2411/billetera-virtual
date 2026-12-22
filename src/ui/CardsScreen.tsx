@@ -35,6 +35,7 @@ import type {
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
 import { minimumAmounts, pendingMinimumText } from './statement-text';
+import { CreditsSection } from './CreditsSection';
 import { DuesList, dueTargetId } from './DuesList';
 import { STATUS_LABELS, periodToPay, statementStatus } from './card-overview';
 import type { StatementStatus, StatementSummary } from './card-overview';
@@ -994,7 +995,7 @@ export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsS
             <Icon name="chevron-left" /> Volver
           </button>
         )}
-        <h1>Tarjetas</h1>
+        <h1>Tarjetas y créditos</h1>
       </header>
       <DuesList snapshot={snapshot} interactive={store !== null} onOpenRecurring={onOpenRecurring} />
       {cards.length === 0 && <p className="hint">Todavía no cargaste ninguna tarjeta.</p>}
@@ -1010,6 +1011,7 @@ export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsS
         />
       ))}
       {store !== null && <NewCardForm store={store} guard={guard} />}
+      <CreditsSection snapshot={snapshot} store={store} />
     </main>
   );
 }

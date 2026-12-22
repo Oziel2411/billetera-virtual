@@ -1,6 +1,7 @@
 // Vencimientos (docs/PLAN-F11.md §6, test 1). Datos inventados.
 import { describe, expect, it } from 'vitest';
 import {
+  createCredit,
   createRule,
   duesBanner,
   parseLocalDate,
@@ -196,9 +197,45 @@ describe('orden, día y aviso', () => {
   });
 
   it('duesBanner cuenta lo vencido y lo que vence hoy o pronto; sin nada de eso, null', () => {
-    expect(duesBanner(upcomingDues(mixed, TODAY, 5))).toStrictEqual({ overdue: 2, soon: 3 });
-    expect(duesBanner(upcomingDues(mixed, d('2026-12-24'), 5))).toStrictEqual({ overdue: 2, soon: 1 });
+    expect(duesBanner(upcomingDues(mixed, TODAY, 5))).toStrictEqual({ overdue: 2, confirm: 0, soon: 3 });
+    expect(duesBanner(upcomingDues(mixed, d('2026-12-24'), 5))).toStrictEqual({ overdue: 2, confirm: 0, soon: 1 });
     expect(duesBanner(upcomingDues(input({ recurringRules: [rule('9403', 'Gimnasio', 30)] }), TODAY, 5))).toBeNull();
     expect(duesBanner([])).toBeNull();
+  });
+});
+
+describe('cuotas de créditos (F11b)', () => {
+  const credit = createCredit(
+    '9501',
+    {
+      provider: 'Mercado Crédito',
+      description: 'Heladera',
+      categoryId: home.id,
+      currency: 'ARS',
+      purchaseDate: '2026-11-20',
+      count: 3,
+      amount: { kind: 'installment', amountMinor: 58_000_00 },
+      firstDue: '2026-12-20',
+    },
+    [home, salary],
+    TODAY,
+  );
+
+  it('una cuota que ya venció o vence hoy está para confirmar, nunca vencida; las otras siguen la ventana', () => {
+    const items = upcomingDues(input({ credits: [credit] }), TODAY, 5);
+    expect(items.map((item) => [item.ref, item.date, item.state, item.label])).toStrictEqual([
+      ['1', '2026-12-20', 'confirm', 'Heladera · cuota 1 de 3'],
+      ['2', '2027-01-20', 'later', 'Heladera · cuota 2 de 3'],
+    ]);
+    expect(items[0]?.amounts).toStrictEqual({ ARS: 58_000_00, USD: 0 });
+    expect(upcomingDues(input({ credits: [credit] }), d('2026-12-20'), 5)[0]?.state).toBe('confirm');
+    expect(upcomingDues(input({ credits: [credit] }), d('2027-01-17'), 5).map((item) => item.state)).toStrictEqual(['confirm', 'soon']);
+  });
+
+  it('una cuota pagada no aparece, y el aviso cuenta las cuotas para confirmar', () => {
+    const paid = { ...credit, installments: credit.installments.map((item) => (item.number === 1 ? { ...item, payment: { kind: 'none' as const, date: d('2026-12-20') } } : item)) };
+    expect(upcomingDues(input({ credits: [paid] }), TODAY, 5).map((item) => item.ref)).toStrictEqual(['2']);
+    expect(duesBanner(upcomingDues(input({ credits: [credit] }), TODAY, 5))).toStrictEqual({ overdue: 0, confirm: 1, soon: 0 });
+    expect(duesBanner(upcomingDues(input({ credits: [paid] }), TODAY, 5))).toBeNull();
   });
 });

@@ -27,13 +27,20 @@ export function dueStateText(item: Pick<DueItem, 'state' | 'days' | 'date'>): st
   }
 }
 
-/** "Vencimientos: 1 vencido y 2 en los próximos 5 días", o `null` si no hay nada que avisar (D13). */
+/**
+ * "Vencimientos: 1 vencido, 1 cuota para confirmar y 2 en los próximos 5 días", o `null` si no hay nada que
+ * avisar (D13).
+ */
 export function duesBannerText(count: DuesCount | null, windowDays: number): string | null {
   if (count === null) return null;
   const parts: string[] = [];
   if (count.overdue > 0) parts.push(count.overdue === 1 ? '1 vencido' : `${String(count.overdue)} vencidos`);
+  if (count.confirm > 0) {
+    parts.push(count.confirm === 1 ? '1 cuota para confirmar' : `${String(count.confirm)} cuotas para confirmar`);
+  }
   if (count.soon > 0) parts.push(`${String(count.soon)} en los próximos ${String(windowDays)} días`);
-  return `Vencimientos: ${parts.join(' y ')}`;
+  const last = parts.pop() ?? '';
+  return `Vencimientos: ${parts.length === 0 ? last : `${parts.join(', ')} y ${last}`}`;
 }
 
 /** El monto de cada moneda con algo para pagar: "$ 12.000,00 + US$ 20,00". */
