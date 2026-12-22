@@ -5,7 +5,7 @@ import type { DueItem, DueKind, DueState } from '../domain';
 import { dueAmountText, dueStateText } from './dues-text';
 import { Icon, IconBadge } from './icons';
 import type { IconName } from './icons';
-import { minimumAmounts } from './statement-text';
+import { pendingMinimumText } from './statement-text';
 
 const KIND_ICONS: Record<DueKind, IconName> = { card: 'credit-card', credit: 'banknote', recurring: 'repeat' };
 
@@ -30,9 +30,7 @@ function DueContent({ item }: { readonly item: DueItem }) {
         <span>{item.label}</span>
         <span className="hint">{formatDayLabel(item.date)}</span>
         {item.minimum !== undefined && (
-          <span className="hint">
-            Pago mínimo: {minimumAmounts(item.minimum.minimumPaymentMinor, item.minimum.minimumPaymentUsdMinor)}
-          </span>
+          <span className="hint">{pendingMinimumText(item.minimum)}</span>
         )}
       </span>
       <span className="due-side">

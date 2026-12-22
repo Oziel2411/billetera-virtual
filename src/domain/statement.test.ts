@@ -6,6 +6,7 @@ import {
   isStatementLocked,
   monthOf,
   parseLocalDate,
+  pendingMinimum,
   setStatementDates,
   statementBalance,
   statementFor,
@@ -175,5 +176,38 @@ describe('statementBalance / isStatementLocked', () => {
   it('un desborde lanza RangeError (la UI lo atrapa)', () => {
     const huge = [pay('a', '2026-12', 'ARS', Number.MAX_SAFE_INTEGER), pay('b', '2026-12', 'ARS', 1)];
     expect(() => statementBalance(card, txs, huge, dec)).toThrow(RangeError);
+  });
+});
+
+describe('pendingMinimum', () => {
+  const debt = { ARS: 100_000_00, USD: 50_00 };
+  const minimum = { minimumPaymentMinor: 12_000_00, minimumPaymentUsdMinor: 10_00 };
+  const after = (ars: number, usd: number, of = minimum) =>
+    pendingMinimum(of, debt, { ARS: debt.ARS - ars, USD: debt.USD - usd });
+
+  it('sin pagos es el del resumen; sin mínimo conocido, null', () => {
+    expect(after(0, 0)).toStrictEqual({ ...minimum, partial: false });
+    expect(pendingMinimum(undefined, debt, debt)).toBeNull();
+    expect(pendingMinimum({}, debt, debt)).toBeNull();
+  });
+
+  it('un pago menor al mínimo deja lo que falta; uno igual o mayor lo cubre', () => {
+    expect(after(5_000_00, 10_00)).toStrictEqual({ minimumPaymentMinor: 7_000_00, partial: true });
+    expect(after(12_000_00, 10_00)).toBeNull();
+    expect(after(95_000_00, 10_00)).toBeNull();
+  });
+
+  it('dólares pagados y pesos pendientes: queda el mínimo en pesos, entero', () => {
+    expect(after(0, 50_00)).toStrictEqual({ minimumPaymentMinor: 12_000_00, partial: false });
+  });
+
+  it('pesos cubiertos y dólares a medias: solo lo que falta en dólares', () => {
+    expect(after(20_000_00, 4_00)).toStrictEqual({ minimumPaymentUsdMinor: 6_00, partial: true });
+  });
+
+  it('lo que falta nunca pasa del saldo', () => {
+    const high = { minimumPaymentMinor: 120_000_00, minimumPaymentUsdMinor: 0 };
+    expect(after(95_000_00, 0, high)).toStrictEqual({ minimumPaymentMinor: 5_000_00, partial: true });
+    expect(after(100_000_00, 0, high)).toBeNull();
   });
 });

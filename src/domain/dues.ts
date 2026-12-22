@@ -1,5 +1,5 @@
 // Vencimientos (docs/PLAN-F11.md, D11 a D13): qué vence, cuándo y en qué estado. Puro: "hoy" viene de afuera.
-import type { Card, StatementMinimum } from './card';
+import type { Card } from './card';
 import type { Category } from './category';
 import { compareDates, daysBetween, formatMonthLabel, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
@@ -7,7 +7,8 @@ import type { Currency } from './money';
 import type { CardPayment } from './payment';
 import { nextOccurrenceDate, ruleLabel } from './recurring';
 import type { RecurringRule } from './recurring';
-import { dueOf, statementBalance, statementFor } from './statement';
+import { dueOf, pendingMinimum, statementBalance, statementFor } from './statement';
+import type { PendingMinimum } from './statement';
 import type { Transaction } from './transaction';
 
 /** El estado de un resumen en la lista. */
@@ -65,7 +66,8 @@ export interface DueItem {
   readonly date: LocalDate;
   /** Lo que hay que pagar, por moneda. Nunca negativo. */
   readonly amounts: Record<Currency, number>;
-  readonly minimum?: StatementMinimum;
+  /** Solo mientras lo pagado no cubra el mínimo. */
+  readonly minimum?: PendingMinimum;
   /** "Visa Ejemplo · resumen de diciembre", "Alquiler". */
   readonly label: string;
   readonly state: DueState;
@@ -95,22 +97,17 @@ function cardDues(input: DuesInput, today: LocalDate): RawDue[] {
       const period = shiftMonth(open, -back);
       const date = period === null ? null : dueOf(card, period);
       if (period === null || date === null) continue;
-      const { balance } = statementBalance(card, input.transactions, input.cardPayments, period);
+      const { debt, balance } = statementBalance(card, input.transactions, input.cardPayments, period);
       if (!owes(balance)) continue;
       const override = card.overrides.find((item) => item.period === period);
-      const minimum: StatementMinimum = {
-        ...(override?.minimumPaymentMinor !== undefined && { minimumPaymentMinor: override.minimumPaymentMinor }),
-        ...(override?.minimumPaymentUsdMinor !== undefined && {
-          minimumPaymentUsdMinor: override.minimumPaymentUsdMinor,
-        }),
-      };
+      const minimum = pendingMinimum(override, debt, balance);
       dues.push({
         kind: 'card',
         id: card.id,
         ref: period,
         date,
         amounts: { ARS: Math.max(balance.ARS, 0), USD: Math.max(balance.USD, 0) },
-        ...(Object.keys(minimum).length > 0 && { minimum }),
+        ...(minimum !== null && { minimum }),
         // Solo el nombre del mes: son los dos últimos resúmenes, el año no agrega nada.
         label: `${card.name} · resumen de ${formatMonthLabel(period).split(' ')[0] ?? ''}`,
       });

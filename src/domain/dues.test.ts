@@ -124,8 +124,18 @@ describe('upcomingDues: resúmenes de tarjeta', () => {
       overrides: fixed.overrides.map((item) => ({ ...item, minimumPaymentMinor: 9_000_00 })),
     };
     expect(upcomingDues({ ...owing, cards: [withMinimum] }, TODAY, 5)).toMatchObject([
-      { date: '2026-12-28', days: 7, state: 'later', minimum: { minimumPaymentMinor: 9_000_00 } },
+      { date: '2026-12-28', days: 7, state: 'later', minimum: { minimumPaymentMinor: 9_000_00, partial: false } },
     ]);
+  });
+
+  it('el mínimo baja con los pagos y desaparece cuando está cubierto', () => {
+    const fixed = setStatementDates(master, '2026-12' as YearMonth, '2026-12-18', '2026-12-28', []);
+    const card: Card = { ...fixed, overrides: fixed.overrides.map((item) => ({ ...item, minimumPaymentMinor: 12_000_00 })) };
+    const minimumAfter = (paid: number) =>
+      upcomingDues({ ...owing, cards: [card], cardPayments: [payment(master, '2026-12', paid)] }, TODAY, 5)[0]?.minimum;
+    expect(minimumAfter(5_000_00)).toStrictEqual({ minimumPaymentMinor: 7_000_00, partial: true });
+    expect(minimumAfter(12_000_00)).toBeUndefined();
+    expect(minimumAfter(75_000_00)).toBeUndefined();
   });
 
   it('un total que desborda lanza RangeError', () => {

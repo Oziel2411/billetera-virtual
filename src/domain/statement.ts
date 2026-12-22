@@ -1,4 +1,4 @@
-import type { Card } from './card';
+import type { Card, StatementMinimum } from './card';
 import { chargesOf } from './charges';
 import { dateIn, monthOf, shiftMonth } from './dates';
 import type { LocalDate, YearMonth } from './dates';
@@ -83,6 +83,37 @@ export function statementBalance(
     throw new RangeError('El saldo se sale de los enteros seguros.');
   }
   return { debt, paid, balance };
+}
+
+/** Lo que falta para cubrir el pago mínimo de un resumen. */
+export interface PendingMinimum extends StatementMinimum {
+  /** Se muestra lo que falta y no el mínimo original, porque ya hay un pago en esa moneda. */
+  readonly partial: boolean;
+}
+
+/**
+ * El mínimo que todavía hay que pagar, por moneda. Sin pagos es el del resumen; con pagos, lo que falta,
+ * sin pasar del saldo. `null` si no se conoce o si ya está cubierto en las dos monedas.
+ */
+export function pendingMinimum(
+  minimum: StatementMinimum | undefined,
+  debt: Record<Currency, number>,
+  balance: Record<Currency, number>,
+): PendingMinimum | null {
+  const pending = (original: number | undefined, currency: Currency): number => {
+    if (original === undefined) return 0;
+    const paid = debt[currency] - balance[currency];
+    return paid === 0 ? original : Math.max(Math.min(original - paid, balance[currency]), 0);
+  };
+  const ars = pending(minimum?.minimumPaymentMinor, 'ARS');
+  const usd = pending(minimum?.minimumPaymentUsdMinor, 'USD');
+  if (ars === 0 && usd === 0) return null;
+  return {
+    ...(ars > 0 && { minimumPaymentMinor: ars }),
+    ...(usd > 0 && { minimumPaymentUsdMinor: usd }),
+    partial:
+      (ars > 0 && ars !== minimum?.minimumPaymentMinor) || (usd > 0 && usd !== minimum?.minimumPaymentUsdMinor),
+  };
 }
 
 /** Totales por moneda de los cargos (un pago o cuotas) de la tarjeta que caen en `period`. Puede lanzar RangeError si desborda. */

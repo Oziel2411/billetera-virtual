@@ -16,6 +16,7 @@ import {
   isStatementLocked,
   parseAmountInput,
   pendingAfter,
+  pendingMinimum,
   shiftMonth,
   statementBalance,
   statementFor,
@@ -33,7 +34,7 @@ import type {
   YearMonth,
 } from '../domain';
 import { cardErrorMessage, draftErrorMessage, paymentErrorMessage } from './error-messages';
-import { minimumAmounts } from './statement-text';
+import { minimumAmounts, pendingMinimumText } from './statement-text';
 import { DuesList, dueTargetId } from './DuesList';
 import { STATUS_LABELS, periodToPay, statementStatus } from './card-overview';
 import type { StatementStatus, StatementSummary } from './card-overview';
@@ -673,6 +674,10 @@ function CardOverview({ card, open, transactions, categories, payments, store, g
   const hero = summaries.find((summary) => summary.period === toPay);
   const heroStatus = hero === undefined ? 'open' : statementStatus(hero, open, today);
   const heroOverride = card.overrides.find((item) => item.period === toPay);
+  const heroMinimum =
+    hero === undefined || hero.debt === null || hero.balance === null
+      ? null
+      : pendingMinimum(heroOverride, hero.debt, hero.balance);
   const target = `${card.id}:${toPay}`;
 
   return (
@@ -690,11 +695,7 @@ function CardOverview({ card, open, transactions, categories, payments, store, g
             )}
           </div>
           <p className="to-pay-amount">{hero.balance === null ? 'Total no disponible' : amountsText(hero.balance)}</p>
-          {(heroOverride?.minimumPaymentMinor !== undefined || heroOverride?.minimumPaymentUsdMinor !== undefined) && (
-            <p className="hint">
-              Pago mínimo: {minimumAmounts(heroOverride.minimumPaymentMinor, heroOverride.minimumPaymentUsdMinor)}
-            </p>
-          )}
+          {heroMinimum !== null && <p className="hint">{pendingMinimumText(heroMinimum)}</p>}
           {heroStatus === 'open' && <p className="hint">No hay resúmenes cerrados sin pagar.</p>}
           {store === null ? null : paying ? (
             <PaymentForm

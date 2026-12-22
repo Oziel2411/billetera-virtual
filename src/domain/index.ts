@@ -62,11 +62,12 @@ export {
   dueOf,
   inStatement,
   isStatementLocked,
+  pendingMinimum,
   statementBalance,
   statementFor,
   statementTotals,
 } from './statement';
-export type { StatementBalance } from './statement';
+export type { PendingMinimum, StatementBalance } from './statement';
 export { DOLLAR_TYPES, createPayment, parsePayment, usdFromArs } from './payment';
 export type { CardPayment, DollarType, PaymentConversion, PaymentInput } from './payment';
 export { MAX_INSTALLMENTS, createTransaction, parseTransaction, updateTransaction } from './transaction';
