@@ -140,6 +140,9 @@ const READS = new Set([
   'deleteTransactionOps',
   'withoutTransaction',
   'creditsUnpaidBy',
+  // Una sola ventana: `revoke` solo deja de aceptar escrituras; `loadNow` es el cuerpo de `load`.
+  'revoke',
+  'loadNow',
 ]);
 
 /** Corre un método por su nombre y devuelve lo que lanzó (sincrónico o como promesa rechazada). */

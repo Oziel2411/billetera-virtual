@@ -15,6 +15,7 @@ import {
   InvalidVaultError,
   NoVaultError,
   ReadOnlyVaultError,
+  VaultOpenedElsewhereError,
 } from './errors';
 import { canCreateVault, detectStandalone } from './install-guard';
 import type { InstallContext } from './install-guard';
@@ -33,6 +34,8 @@ import {
   unlockVaultWithFaceId,
 } from './vault';
 import type { FaceIdInfo } from './vault';
+import { acquireVaultLease } from './vault-lock';
+import type { VaultLease } from './vault-lock';
 import { VaultStore } from './vault-store';
 import { openViewer } from './viewer';
 import type { ViewedBackup } from './viewer';
@@ -188,6 +191,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Sube con cada bloqueo: una restauración que termina después no abre la bóveda. */
   const lockEpochRef = useRef(0);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  /** El lock de "una sola ventana desbloqueada" (revisión de F11b). `null` si está bloqueada o en consulta. */
+  const leaseRef = useRef<VaultLease | null>(null);
+  /** Lo que hace esta ventana si otra desbloquea: lo completa `lock`, que se define más abajo. */
+  const takenOverRef = useRef<(lease: VaultLease) => void>(() => undefined);
   // La consulta (F8b), aparte de `storeRef` y `keyRef`, que quedan en `null`: las funciones que
   // escriben en la bóveda del dispositivo ven "no hay bóveda" (docs/PLAN-F8b.md §1.2).
   const viewRef = useRef<ViewedBackup | null>(null);
@@ -261,9 +268,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
    */
   const open = useCallback(
     async (key: CryptoKey, afterLoad?: (store: VaultStore) => Promise<void>) => {
-      const store = new VaultStore(adapter, key);
-      await store.load();
-      if (afterLoad !== undefined) await afterLoad(store);
+      // Gana la última ventana que desbloquea: le roba el lock a la otra, que deja de escribir y se bloquea. Sin
+      // Web Locks, `gate` es `undefined` y todo sigue como antes.
+      leaseRef.current?.release();
+      leaseRef.current = null;
+      const holder: { lease: VaultLease | null } = { lease: null };
+      const lease = await acquireVaultLease(() => {
+        if (holder.lease !== null) takenOverRef.current(holder.lease);
+      });
+      holder.lease = lease;
+      const store = new VaultStore(adapter, key, lease.gate === undefined ? {} : { writeGate: lease.gate });
+      try {
+        await store.load();
+        if (afterLoad !== undefined) await afterLoad(store);
+      } catch (error) {
+        lease.release();
+        throw error;
+      }
+      leaseRef.current = lease;
       keyRef.current = key;
       storeRef.current = store;
       setCarriedError(null);
@@ -337,6 +359,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     lockEpochRef.current += 1;
+    leaseRef.current?.release();
+    leaseRef.current = null;
     keyRef.current = null;
     storeRef.current = null; // el snapshot vive en el store: se descarta con él
     discardStagedBackup();
@@ -344,6 +368,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setCarriedError(null);
     setStatus('locked');
   }, [closeViewing, discardStagedBackup, discardEnrollment]);
+
+  // Otra ventana desbloqueó: esta deja de aceptar escrituras, espera la que esté en curso y se bloquea con el aviso.
+  useEffect(() => {
+    takenOverRef.current = (lease: VaultLease) => {
+      if (leaseRef.current !== lease) return;
+      const store = storeRef.current;
+      void (store === null ? Promise.resolve() : store.revoke()).then(() => {
+        if (leaseRef.current !== lease) return;
+        lock();
+        setCarriedError(new VaultOpenedElsewhereError());
+      });
+    };
+  }, [lock]);
 
   /**
    * Auto-bloqueo: descarta el staging (y su clave). Con la bóveda abierta, bloquea como siempre;
@@ -367,6 +404,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const onVaultReplaced = useCallback(() => {
     if (viewRef.current !== null) return;
     lockEpochRef.current += 1;
+    leaseRef.current?.release();
+    leaseRef.current = null;
     keyRef.current = null;
     storeRef.current = null;
     discardStagedBackup();

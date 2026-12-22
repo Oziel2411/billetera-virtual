@@ -111,3 +111,12 @@ export class CardStatementBatchError extends Error {
     this.item = item;
   }
 }
+
+/** Otra ventana desbloqueó la billetera: esta dejó de escribir y se bloqueó (revisión de F11b). */
+export class VaultOpenedElsewhereError extends Error {
+  override readonly name = 'VaultOpenedElsewhereError';
+
+  constructor() {
+    super('La billetera se abrió en otra ventana.');
+  }
+}

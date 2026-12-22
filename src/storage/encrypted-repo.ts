@@ -32,6 +32,11 @@ export class EncryptedRepo<T extends { id: string }> {
     return Promise.all(records.map((record) => this.open(record)));
   }
 
+  /** Descifra registros ya leídos (por ejemplo, todos los de la bóveda en una sola lectura). */
+  async openAll(records: readonly EncryptedRecord[]): Promise<T[]> {
+    return Promise.all(records.map((record) => this.open(record)));
+  }
+
   async put(entity: T): Promise<void> {
     const op = await this.preparePut(entity);
     await this.adapter.transaction([op]);

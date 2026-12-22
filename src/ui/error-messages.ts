@@ -10,6 +10,7 @@ import {
   InvalidVaultError,
   ReadOnlyVaultError,
   UnsupportedDataVersionError,
+  VaultOpenedElsewhereError,
   WrongPassphraseError,
 } from '../app';
 import {
@@ -124,6 +125,9 @@ export function unlockErrorMessage(error: unknown): string {
   }
   if (error instanceof VaultChangedError) {
     return 'La bóveda cambió en otra pestaña. Volvé a desbloquear.';
+  }
+  if (error instanceof VaultOpenedElsewhereError) {
+    return 'La billetera se abrió en otra ventana. Para seguir acá, desbloqueá de nuevo.';
   }
   return dataErrorMessage(error) ?? 'No se pudo desbloquear. Probá de nuevo.';
 }

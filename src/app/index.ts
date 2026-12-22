@@ -11,6 +11,7 @@ export {
   NoVaultError,
   ReadOnlyVaultError,
   UnsupportedDataVersionError,
+  VaultOpenedElsewhereError,
   WrongPassphraseError,
 } from './errors';
 export { useVault } from './use-vault';

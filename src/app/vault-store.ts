@@ -34,14 +34,17 @@ import type {
   YearMonth,
 } from '../domain';
 import { EncryptedRepo, IntegrityError, newId } from '../storage';
-import type { StorageAdapter, WriteOp } from '../storage';
+import type { EncryptedRecord, StorageAdapter, WriteOp } from '../storage';
 import {
   CardStatementBatchError,
   CorruptDataError,
   ImportBatchError,
   ReadOnlyVaultError,
   UnsupportedDataVersionError,
+  VaultOpenedElsewhereError,
 } from './errors';
+import { LOAD_WAIT_MS } from './vault-lock';
+import type { WriteGate } from './vault-lock';
 
 /**
  * 2: tarjetas y compras con tarjeta (F4a). 3: cuotas (F4b). 4: pagos de resumen, `cardPayments` (F4c).
@@ -264,6 +267,11 @@ export interface VaultStoreOptions {
    * `ReadOnlyVaultError`, y `load()` no siembra ni escribe la migración.
    */
   readonly readOnly?: boolean;
+  /**
+   * Una sola ventana a la vez (revisión de F11b): cada escritura y la lectura inicial corren con el lock de
+   * escritura. Sin él, como siempre.
+   */
+  readonly writeGate?: WriteGate;
 }
 
 /**
@@ -289,6 +297,11 @@ export class VaultStore {
   private readonly credits: EncryptedRepo<Credit>;
   private readonly settings: EncryptedRepo<VaultSettings>;
   private readonly readOnly: boolean;
+  private readonly writeGate: WriteGate | undefined;
+  /** Otra ventana se quedó con la billetera: no se escribe más (`revoke`). */
+  private revoked = false;
+  /** Dentro de `load()`, que ya tiene el lock de escritura: la reparación y la migración no lo piden de nuevo. */
+  private loading = false;
 
   constructor(
     private readonly adapter: StorageAdapter,
@@ -296,6 +309,7 @@ export class VaultStore {
     options: VaultStoreOptions = {},
   ) {
     this.readOnly = options.readOnly === true;
+    this.writeGate = options.writeGate;
     this.accounts = new EncryptedRepo(adapter, key, 'accounts', domain.parseAccount);
     this.categories = new EncryptedRepo(adapter, key, 'categories', domain.parseCategory);
     this.cards = new EncryptedRepo(adapter, key, 'cards', domain.parseCard);
@@ -324,11 +338,44 @@ export class VaultStore {
    * En solo lectura no siembra (sin `settings`, `CorruptDataError`) y migra solo en memoria.
    */
   async load(): Promise<void> {
+    const gate = this.writeGate;
+    if (gate === undefined || this.readOnly) return this.loadNow();
+    // Si la ventana anterior está escribiendo, espera a que termine (con tope): así lee un estado completo.
+    return gate(async () => {
+      this.loading = true;
+      try {
+        await this.loadNow();
+      } finally {
+        this.loading = false;
+      }
+    }, LOAD_WAIT_MS);
+  }
+
+  /**
+   * Otra ventana se quedó con la billetera: desde ahora ninguna escritura llega al adapter
+   * (`VaultOpenedElsewhereError`). Espera a que termine la que estaba en curso.
+   */
+  revoke(): Promise<void> {
+    this.revoked = true;
+    return this.whenIdle();
+  }
+
+  private async loadNow(): Promise<void> {
     if (!this.readOnly) await this.seedIfNeeded();
+
+    // Todos los registros en una sola lectura (una transacción), y recién después se descifra: otra ventana que
+    // escriba en el medio no deja la mitad de una colección vieja y la otra nueva.
+    const byStore = new Map<string, EncryptedRecord[]>();
+    for (const record of await this.adapter.getAllRecords()) {
+      const group = byStore.get(record.store);
+      if (group === undefined) byStore.set(record.store, [record]);
+      else group.push(record);
+    }
 
     let settings: VaultSettings | undefined;
     try {
-      settings = await this.settings.get(domain.SETTINGS_ID);
+      const record = byStore.get('settings')?.find((item) => item.id === domain.SETTINGS_ID);
+      settings = record === undefined ? undefined : (await this.settings.openAll([record]))[0];
     } catch (error) {
       throw isCorruption(error) ? new CorruptDataError('settings') : error;
     }
@@ -336,20 +383,20 @@ export class VaultStore {
     // Antes de validar el resto: datos de una versión nueva pueden no pasar los parsers actuales.
     if (settings.dataVersion > DATA_VERSION) throw new UnsupportedDataVersionError();
 
-    const accounts = await this.loadAll('accounts', this.accounts);
-    const categories = await this.loadAll('categories', this.categories);
-    const cards = await this.loadAll('cards', this.cards);
-    let transactions = await this.loadAll('transactions', this.transactions);
-    const cardPayments = await this.loadAll('cardPayments', this.cardPayments);
+    const accounts = await this.loadAll('accounts', this.accounts, byStore);
+    const categories = await this.loadAll('categories', this.categories, byStore);
+    const cards = await this.loadAll('cards', this.cards, byStore);
+    let transactions = await this.loadAll('transactions', this.transactions, byStore);
+    const cardPayments = await this.loadAll('cardPayments', this.cardPayments, byStore);
     // Invariante: no hay pagos de resumen en una bóveda anterior a la versión 4 (F4c).
     if (settings.dataVersion < 4 && cardPayments.length > 0) throw new CorruptDataError('cardPayments');
-    let importRows = await this.loadAll('importRows', this.importRows);
+    let importRows = await this.loadAll('importRows', this.importRows, byStore);
     // Invariante: no hay filas importadas en una bóveda anterior a la versión 5 (F9).
     if (settings.dataVersion < 5 && importRows.length > 0) throw new CorruptDataError('importRows');
-    const recurringRules = await this.loadAll('recurringRules', this.recurringRules);
+    const recurringRules = await this.loadAll('recurringRules', this.recurringRules, byStore);
     // Invariante: no hay reglas recurrentes en una bóveda anterior a la versión 6 (F5).
     if (settings.dataVersion < 6 && recurringRules.length > 0) throw new CorruptDataError('recurringRules');
-    const goals = await this.loadAll('goals', this.goals);
+    const goals = await this.loadAll('goals', this.goals, byStore);
     // Invariante: no hay objetivos en una bóveda anterior a la versión 7 (F6).
     if (settings.dataVersion < 7 && goals.length > 0) throw new CorruptDataError('goals');
     // Invariante: no hay filas de un resumen de tarjeta en una bóveda anterior a la versión 8 (R4).
@@ -360,10 +407,10 @@ export class VaultStore {
     if (settings.dataVersion < 9 && cards.some((card) => domain.hasMinimumPayment(card))) {
       throw new CorruptDataError('cards');
     }
-    const budgets = await this.loadAll('budgets', this.budgets);
+    const budgets = await this.loadAll('budgets', this.budgets, byStore);
     // Invariante: no hay presupuestos en una bóveda anterior a la versión 10 (F10).
     if (settings.dataVersion < 10 && budgets.length > 0) throw new CorruptDataError('budgets');
-    let credits = await this.loadAll('credits', this.credits);
+    let credits = await this.loadAll('credits', this.credits, byStore);
     // Invariantes de la versión 11 (F11): créditos, su marca en los movimientos y la decisión `credit`.
     if (settings.dataVersion < 11) {
       if (credits.length > 0) throw new CorruptDataError('credits');
@@ -1489,9 +1536,10 @@ export class VaultStore {
   private async loadAll<T extends { id: string }>(
     name: string,
     repo: EncryptedRepo<T>,
+    byStore: ReadonlyMap<string, readonly EncryptedRecord[]>,
   ): Promise<T[]> {
     try {
-      return await repo.getAll();
+      return await repo.openAll(byStore.get(name) ?? []);
     } catch (error) {
       throw isCorruption(error) ? new CorruptDataError(name) : error;
     }
@@ -1513,7 +1561,11 @@ export class VaultStore {
    */
   private persist(ops: readonly WriteOp[]): Promise<void> {
     if (this.readOnly) return Promise.reject(new ReadOnlyVaultError());
-    return this.adapter.transaction(ops);
+    if (this.revoked) return Promise.reject(new VaultOpenedElsewhereError());
+    const gate = this.writeGate;
+    if (gate === undefined || this.loading) return this.adapter.transaction(ops);
+    // Con el lock de escritura, y mirando de nuevo: otra ventana pudo quedarse con la billetera mientras esperaba.
+    return gate(() => (this.revoked ? Promise.reject(new VaultOpenedElsewhereError()) : this.adapter.transaction(ops)));
   }
 
   /**
@@ -1522,6 +1574,7 @@ export class VaultStore {
    */
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     if (this.readOnly) return Promise.reject(new ReadOnlyVaultError());
+    if (this.revoked) return Promise.reject(new VaultOpenedElsewhereError());
     return this.enqueueRead(task);
   }
 
