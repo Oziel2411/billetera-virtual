@@ -140,6 +140,8 @@ export function CreditForm({ snapshot, store, initial, importKey, submitLabel = 
       setAmountText('');
       if (cashText.trim() === '') setCashText(initialText);
     }
+    // Al volver a 1 cuota sin haber escrito otro monto, vuelve el de la fila.
+    if (initial !== undefined && text === '1' && countText !== '1' && amountText.trim() === '') setAmountText(initialText);
     setCountText(text);
   }
 
@@ -557,6 +559,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   function startPay(number: number, several: boolean): void {
     setMessage(null);
     setEditing(null);
+    setEditError(null);
     setPaying({ number, several });
   }
 
@@ -572,7 +575,10 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
       return;
     }
     setEditError(null);
-    const ok = await runner.run(credit.id, () => store.editInstallment(credit.id, editing.number, { due: editing.due, amountMinor: amount }));
+    // El error (por ejemplo, una fecha que pisa la de la cuota vecina) va dentro del formulario, no arriba de la lista.
+    const ok = await runner.run(`${credit.id}:edit`, () =>
+      store.editInstallment(credit.id, editing.number, { due: editing.due, amountMinor: amount }),
+    );
     if (ok) setEditing(null);
   }
 
@@ -617,6 +623,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
                     disabled={runner.busy}
                     onClick={() => {
                       setPaying(null);
+                      setEditError(null);
                       setEditing({
                         number: item.number,
                         due: item.due,
@@ -653,6 +660,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
                 onChange={(event) => { setEditing({ ...editing, amount: event.target.value }); }}
               />
             </label>
+            <ErrorLine runner={runner} target={`${credit.id}:edit`} />
             {editError !== null && (
               <span className="error" role="alert">
                 {editError}

@@ -405,4 +405,20 @@ describe('repairCreditLinks (revisión de F11b)', () => {
     expect(Object.hasOwn(foreign.transactions[0] ?? {}, 'creditId')).toBe(false);
     expect(foreign.transactions).toHaveLength(1);
   });
+
+  it('un gasto de Pagar varias que perdió sus vínculos recupera el grupo si la suma da exacta; si no, solo la primera', () => {
+    const group = pay(heladera(), [4, 5, 6]);
+    const lost = unpayTransaction(group.credit, group.transaction.id);
+    const fixed = repairCreditLinks([lost], [group.transaction], []);
+    const linked = (fixed.credits[0]?.installments ?? []).filter((item) => item.payment !== undefined).map((item) => item.number);
+    expect(linked).toStrictEqual([4, 5, 6]);
+    expect(fixed.credits[0]?.installments[3]?.payment).toMatchObject({ transactionId: group.transaction.id, linked: true });
+
+    // Con Me cobraron menos la suma no da exacta: solo la primera.
+    const cheaper = pay(heladera(), [4, 5, 6], { chargedMinor: 15_000_000 });
+    const lostCheaper = unpayTransaction(cheaper.credit, cheaper.transaction.id);
+    const fixedCheaper = repairCreditLinks([lostCheaper], [cheaper.transaction], []);
+    const linkedCheaper = (fixedCheaper.credits[0]?.installments ?? []).filter((item) => item.payment !== undefined).map((item) => item.number);
+    expect(linkedCheaper).toStrictEqual([4]);
+  });
 });

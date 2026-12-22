@@ -643,6 +643,25 @@ export interface CreditLinksRepair {
  *    sin pagar (como "Ya está cargado": deshacerlo no lo borra). Si no se puede, pierde la marca y queda como gasto.
  * 4. Una marca \`credit\` del import que apunta a un crédito que no existe se borra: la fila vuelve a pendientes.
  */
+/**
+ * Un gasto de "Pagar varias" (D6) paga cuotas seguidas desde la suya. Desde `first` se juntan cuotas seguidas sin
+ * pagar mientras la suma no pase el monto del gasto: si da exacto, se vinculan todas; si no, solo la primera. La nota
+ * del gasto no se mira: el usuario la puede editar.
+ */
+function relinkGroup(credit: Credit, first: CreditInstallment, amountMinor: number): CreditInstallment[] {
+  const group: CreditInstallment[] = [];
+  let sum = 0;
+  for (const item of credit.installments) {
+    if (item.number < first.number) continue;
+    if (item.payment !== undefined || item.number !== first.number + group.length) break;
+    if (sum + item.amountMinor > amountMinor) break;
+    group.push(item);
+    sum += item.amountMinor;
+    if (sum === amountMinor) return group;
+  }
+  return [first];
+}
+
 export function repairCreditLinks(
   credits: readonly Credit[],
   transactions: readonly Transaction[],
@@ -680,7 +699,7 @@ export function repairCreditLinks(
     const item = credit?.installments.find((candidate) => candidate.number === tx.creditInstallment);
     if (credit !== undefined && item !== undefined && item.payment === undefined) {
       const payment: InstallmentPayment = { kind: 'transaction', date: tx.date, transactionId: tx.id, linked: true };
-      creditById.set(credit.id, replaceInstallments(credit, [{ ...item, payment }]));
+      creditById.set(credit.id, replaceInstallments(credit, relinkGroup(credit, item, tx.amountMinor).map((one) => ({ ...one, payment }))));
       continue;
     }
     changedTx.set(tx.id, omitKey(omitKey(tx, 'creditId'), 'creditInstallment'));
