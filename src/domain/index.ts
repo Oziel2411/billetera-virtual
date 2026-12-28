@@ -179,7 +179,6 @@ export {
   cancelCandidates,
   cardDaysFrom,
   cardIdForLast4,
-  cardsWithStatements,
   chargeDateOf,
   chargeNote,
   classifyStatement,
@@ -191,6 +190,7 @@ export {
   planTransactionFor,
   purchaseFor,
   statementPeriodOf,
+  shrinkPurchase,
   suggestedCategoryId,
   takenTransactionIds,
 } from './card-reconcile';

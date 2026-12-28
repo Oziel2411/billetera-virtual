@@ -42,6 +42,8 @@ interface Options {
   readonly changeText?: boolean;
   /** Una compra que no se divide justo. */
   readonly rounding?: boolean;
+  /** El "próximo cierre" que estima cada PDF. */
+  readonly wrongNext?: readonly string[];
 }
 
 /** El consumo de cada resumen: compras que empezaron antes, que empiezan y que terminan en el medio. */
@@ -62,7 +64,10 @@ function consumos(index: number, options: Options = {}): FixtureConsumo[] {
 }
 
 function statementAt(index: number, options: Options = {}): GaliciaStatement {
-  return parseGaliciaVisa(statementItems({ consumos: consumos(index, options), dates: DATES[index] ?? [], charges: [], consolidated: [], minimum: null }));
+  const dates = [...(DATES[index] ?? [])];
+  // El "próximo cierre" del banco no siempre es el cierre real del que sigue.
+  if (options.wrongNext !== undefined) dates[4] = options.wrongNext[index] ?? '';
+  return parseGaliciaVisa(statementItems({ consumos: consumos(index, options), dates, charges: [], consolidated: [], minimum: null }));
 }
 
 /** Lo que hace la pantalla: marca lo que se marca solo, "Ya lo cargué" si hay sugerencia, y crea el resto. */
@@ -70,7 +75,7 @@ async function importAt(store: VaultStore, cardId: string, statement: GaliciaSta
   const s = store.getSnapshot();
   const card = s.cards.find((item) => item.id === cardId) as Card;
   const period = statementPeriodOf(card, statement.dates.closing)?.period as YearMonth;
-  const dates = planStatementDates(card, period, statement.dates, s.cardPayments);
+  const dates = planStatementDates(card, period, statement.dates, s.cardPayments, statement.minimumPayment, s.transactions, s.importRows);
   expect(dates.skipped).toStrictEqual([]);
   const classified = classifyStatement(statement, dates.card, period, s.transactions, s.importRows);
   const decisions: CardStatementDecision[] = classified.auto.map(({ line, transactionId }) => ({ kind: 'match', line, transactionId }));
@@ -161,6 +166,81 @@ describe('resúmenes viejos, en cualquier orden', () => {
       const { store } = await run(order, { rounding: true });
       expect(store.getSnapshot().transactions.filter((tx) => tx.note.includes('LIBROS'))).toHaveLength(1);
     }
+  });
+
+  it('un "próximo cierre" que después cambió no mueve de mes lo ya cargado, en ningún orden', async () => {
+    for (const wrongNext of [
+      ['29-Sep-26', '28-Oct-26', '25-Nov-26', '22-Dic-26'],
+      ['02-Oct-26', '30-Oct-26', '27-Nov-26', '24-Dic-26'],
+    ]) {
+      for (const order of orders) {
+        const { store } = await run(order, { wrongNext });
+        expect(store.getSnapshot().transactions).toHaveLength(8);
+      }
+    }
+  });
+
+  it('"Volver a pendientes" deshace la cuota que sumó "Ya lo cargué"', async () => {
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    await importAt(store, card.id, statementAt(3));
+    const before = store.getSnapshot().transactions;
+    // Dos resúmenes para atrás: la marca suma dos cuotas (la de octubre quedó sin cargar).
+    const line = statementAt(1).lines.find((item) => item.reference === 'HELADERA INVENTADA');
+    const tx = before.find((item) => item.note.includes('HELADERA'));
+    if (line === undefined || tx === undefined) throw new Error('Falta un dato del fixture.');
+    await store.importCardStatement({
+      cardId: card.id,
+      period: PERIODS[1] as YearMonth,
+      dates: [],
+      decisions: [{ kind: 'match', line, transactionId: tx.id }],
+    });
+    expect(store.getSnapshot().transactions.find((item) => item.id === tx.id)?.amountMinor).toBe(tx.amountMinor + 80_000_00);
+    const mark = store.getSnapshot().importRows.find((item) => item.key === line.key);
+    await store.unmarkImportRow(mark?.id ?? '');
+    expect(store.getSnapshot().transactions).toStrictEqual(before);
+  });
+
+  it('"Volver a pendientes" no toca una compra cargada a mano', async () => {
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    const line = statementAt(0).lines.find((item) => item.reference === 'ZAPATILLAS EJEMPLO');
+    if (line === undefined) throw new Error('Falta un dato del fixture.');
+    const tx = await store.createTransaction({
+      date: line.date,
+      amountMinor: 60_000_00,
+      currency: 'ARS',
+      categoryId,
+      note: 'Zapatillas',
+      source: { kind: 'card', cardId: card.id, installments: 6 },
+    });
+    await store.importCardStatement({
+      cardId: card.id,
+      period: PERIODS[0] as YearMonth,
+      dates: [],
+      decisions: [{ kind: 'match', line, transactionId: tx.id }],
+    });
+    await store.unmarkImportRow(store.getSnapshot().importRows[0]?.id ?? '');
+    expect(store.getSnapshot().transactions).toStrictEqual([tx]);
+  });
+
+  it('dos compras del mismo día y comercio con montos distintos no se confunden, aunque cambie el comprobante', async () => {
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    const at = (index: number, list: readonly FixtureConsumo[]): GaliciaStatement =>
+      parseGaliciaVisa(statementItems({ consumos: list, dates: DATES[index] ?? [], charges: [], consolidated: [], minimum: null }));
+    const tienda = (number: number, ars: number, voucher: string): FixtureConsumo =>
+      cuota('TIENDA EJEMPLO', '10-09-26', number, 3, ars, voucher);
+    await importAt(store, card.id, at(3, [tienda(3, 5_000_00, '1'), tienda(3, 8_000_00, '2')]));
+    await importAt(store, card.id, at(2, [tienda(2, 8_000_00, '3'), tienda(2, 5_000_00, '4')]));
+    expect(store.getSnapshot().transactions).toHaveLength(2);
+    expect(totals(store, card.id, [PERIODS[2] as YearMonth, PERIODS[3] as YearMonth])).toStrictEqual([13_000_00, 13_000_00]);
+    // Una tercera, que en el resumen más nuevo no estaba: se puede cargar.
+    const result = await importAt(store, card.id, at(1, [tienda(1, 9_000_00, '5'), tienda(1, 5_000_00, '6'), tienda(1, 8_000_00, '7')]));
+    expect(result).toStrictEqual({ created: 1, pending: 1 });
   });
 
   it('una cuota vieja marcada antes como "Es esta compra", sin sumarla: se suma al volver a abrir el PDF', async () => {

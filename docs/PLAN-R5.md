@@ -7,15 +7,19 @@
    pagan dólares en pesos, se escribe solo la cotización, y los pesos se calculan (`arsForUsd`).
 2. **Tarjeta desde el resumen.** Al importar el PDF se puede crear la tarjeta: el nombre propuesto lleva los últimos 4,
    y los días salen de los cierres del PDF (`cardDaysFrom`). La tarjeta se reconoce por los últimos 4 de las claves ya
-   guardadas. Si no se reconoce y no es la única sin resúmenes, hay que elegirla.
+   guardadas. Si no se reconoce, hay que elegirla o crearla, aunque haya una sola.
 3. **Categoría nueva** en el selector de los dos importadores (`CategorySelect`). Queda elegida en esa fila.
 4. **Cuotas de resúmenes viejos.** Si la app tiene "lo que falta" (3 a 6 de 6) y llega la cuota 1 o 2, la misma compra
    se extiende hacia atrás (`extendPurchase`): mismo movimiento, y las cuotas que ya estaban no cambian de mes ni de
-   monto. Solo si coinciden el mes, el monto y la cantidad de cuotas.
+   monto. Solo si coinciden el mes, el monto y la cantidad de cuotas. "Volver a pendientes" le saca las cuotas que esa
+   marca había sumado (`shrinkPurchase`), si la compra se creó al importar una cuota posterior.
 5. **Compras iguales en cuotas el mismo día.** Una compra que ya tiene ese número de cuota es otra compra.
 6. **"¿Es esta?"** también busca por mes, monto y cantidad de cuotas, aunque cambie la clave (otra tarjeta u otro
    texto), y en un pago pasa de ±1 a ±3 días. Con una sugerencia, la categoría no se elige sola, y elegirla avisa que
    puede quedar dos veces.
+
+7. **Fechas en cualquier orden.** El "próximo cierre" de un PDF es una estimación: no pisa las fechas del resumen
+   siguiente si ya se importó.
 
 ## Límites
 - Solo el resumen de la Visa de Galicia.

@@ -6,7 +6,6 @@ import {
   cancelCandidates,
   cardDaysFrom,
   cardIdForLast4,
-  cardsWithStatements,
   classifyStatement,
   formatDayLabel,
   formatMoney,
@@ -62,15 +61,12 @@ function byDay(items: readonly StatementPending[]): { date: LocalDate; items: St
 }
 
 /**
- * La tarjeta del resumen (R5): la que ya tiene resúmenes de esos últimos 4 o, la primera vez, la única que
- * hay. Si no, `null`: la elige el usuario, para no mezclar los consumos de dos tarjetas.
+ * La tarjeta del resumen (R5): la que ya tiene resúmenes de esos últimos 4, aunque esté archivada. Si no,
+ * `null`: la elige el usuario, para no mezclar los consumos de dos tarjetas.
  */
-function defaultCard(statement: GaliciaStatement, cards: readonly Card[], snapshot: VaultSnapshot): Card | null {
+function knownCard(statement: GaliciaStatement, snapshot: VaultSnapshot): Card | null {
   const known = cardIdForLast4(statement.cards.map((item) => item.last4), snapshot.importRows, snapshot.transactions);
-  const only = cards.length === 1 ? cards[0] : undefined;
-  const fallback =
-    only !== undefined && !cardsWithStatements(snapshot.importRows, snapshot.transactions).has(only.id) ? only : undefined;
-  return cards.find((item) => item.id === known) ?? fallback ?? null;
+  return snapshot.cards.find((item) => item.id === known) ?? null;
 }
 
 /** El valor de la opción "Nueva tarjeta…". */
@@ -80,10 +76,12 @@ interface StatementCardFormProps {
   readonly statement: GaliciaStatement;
   readonly store: VaultStore;
   readonly onCreated: (card: Card) => void;
+  /** Vuelve sin crearla; no está si no hay otra tarjeta para elegir. */
+  readonly onCancel?: (() => void) | undefined;
 }
 
 /** Crear la tarjeta con los datos del resumen (R5): los días salen del PDF; el nombre se puede cambiar. */
-function StatementCardForm({ statement, store, onCreated }: StatementCardFormProps) {
+function StatementCardForm({ statement, store, onCreated, onCancel }: StatementCardFormProps) {
   const days = cardDaysFrom(statement.dates);
   const [name, setName] = useState(`Visa Galicia ${statement.cards[0]?.last4 ?? ''}`.trim());
   const [busy, setBusy] = useState(false);
@@ -134,9 +132,16 @@ function StatementCardForm({ statement, store, onCreated }: StatementCardFormPro
           {error}
         </p>
       )}
-      <button type="submit" disabled={busy}>
-        Crear tarjeta
-      </button>
+      <div className="card-actions">
+        <button type="submit" disabled={busy}>
+          Crear tarjeta
+        </button>
+        {onCancel !== undefined && (
+          <button type="button" className="secondary" disabled={busy} onClick={onCancel}>
+            Cancelar
+          </button>
+        )}
+      </div>
     </form>
   );
 }
@@ -152,6 +157,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   const runningRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [cardChoice, setCardChoice] = useState<string | null>(null);
+  const [creatingCard, setCreatingCard] = useState(false);
   const [applyDates, setApplyDates] = useState(true);
   const [choices, setChoices] = useState<ReadonlyMap<string, Choice>>(new Map());
   const [showProcessed, setShowProcessed] = useState(false);
@@ -163,14 +169,15 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   const categoryById = useMemo(() => new Map(snapshot.categories.map((c) => [c.id, c])), [snapshot.categories]);
   const chargesCategory = expenseCategories.find((category) => category.name === CHARGES_CATEGORY.name) ?? null;
 
-  const card = cardChoice === null ? defaultCard(statement, cards, snapshot) : (cards.find((item) => item.id === cardChoice) ?? null);
+  const known = knownCard(statement, snapshot);
+  const card = cards.find((item) => item.id === (cardChoice ?? known?.id)) ?? null;
   const period = card === null ? null : statementPeriodOf(card, statement.dates.closing);
 
   const datesPlan = useMemo(() => {
     if (card === null || period === null) return null;
     if (!applyDates) return { card, applied: [], skipped: [] };
-    return planStatementDates(card, period.period, statement.dates, snapshot.cardPayments, statement.minimumPayment);
-  }, [card, period, applyDates, statement.dates, statement.minimumPayment, snapshot.cardPayments]);
+    return planStatementDates(card, period.period, statement.dates, snapshot.cardPayments, statement.minimumPayment, snapshot.transactions, snapshot.importRows);
+  }, [card, period, applyDates, statement.dates, statement.minimumPayment, snapshot.cardPayments, snapshot.transactions, snapshot.importRows]);
 
   const classified = useMemo(
     () =>
@@ -181,22 +188,34 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   );
 
   const last4 = statement.cards.map((item) => item.last4).join(', ');
+  /** Cambia de tarjeta. Lo ya elegido se pierde solo si es otra. */
+  function selectCard(id: string): void {
+    setCreatingCard(false);
+    if (id === card?.id) return;
+    setCardChoice(id);
+    setChoices(new Map());
+    setStatus(null);
+    setError(null);
+  }
+
   const cardField = (
     <>
       {cards.length > 0 && (
         <label className="field">
           <span>Tarjeta de la app</span>
           <select
-            value={card?.id ?? (cardChoice === NEW_CARD ? NEW_CARD : '')}
+            value={creatingCard ? NEW_CARD : (card?.id ?? '')}
             disabled={busy}
             onChange={(event) => {
-              setCardChoice(event.target.value);
-              setChoices(new Map());
-              setStatus(null);
-              setError(null);
+              if (event.target.value === NEW_CARD) setCreatingCard(true);
+              else selectCard(event.target.value);
             }}
           >
-            {card === null && <option value="">Elegí una</option>}
+            {card === null && (
+              <option value="" disabled>
+                Elegí una
+              </option>
+            )}
             {cards.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
@@ -206,28 +225,39 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
           </select>
         </label>
       )}
-      {(cards.length === 0 || cardChoice === NEW_CARD) && (
+      {(cards.length === 0 || creatingCard) && (
         <StatementCardForm
           statement={statement}
           store={store}
           onCreated={(created) => {
-            setCardChoice(created.id);
+            selectCard(created.id);
           }}
+          onCancel={
+            cards.length === 0
+              ? undefined
+              : () => {
+                  setCreatingCard(false);
+                }
+          }
         />
       )}
     </>
   );
 
-  if (card === null) {
+  if (card === null || creatingCard) {
     return (
       <section className="backup-section import-summary" aria-label="Tarjeta del resumen">
         <p>
           Es el resumen de una tarjeta terminada en {last4}, que cierra el {formatDayLabel(statement.dates.closing)}.
         </p>
         <p className="hint">
-          {cards.length === 0
-            ? 'Todavía no tenés tarjetas en la app. Creala con los datos del resumen.'
-            : 'Todavía no importaste un resumen de esa tarjeta. Elegí a cuál corresponde o creá una nueva.'}
+          {known !== null
+            ? known.archived
+              ? `Los otros resúmenes de esta tarjeta están en «${known.name}», que está archivada. Si lo importás a otra, se pueden repetir compras.`
+              : `Los otros resúmenes de esta tarjeta están en «${known.name}».`
+            : cards.length === 0
+              ? 'Todavía no tenés tarjetas en la app. Creala con los datos del resumen.'
+              : 'Todavía no importaste un resumen de esa tarjeta. Elegí a cuál corresponde o creá una nueva.'}
         </p>
         {cardField}
       </section>
@@ -364,6 +394,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
         decisions,
       });
       setChoices(new Map());
+      setCardChoice(activeCard.id);
       return `Guardado: ${plural(result.rows, 'línea', 'líneas')}, ${plural(result.created, 'movimiento nuevo', 'movimientos nuevos')}.`;
     }, cardStatementBatchErrorMessage);
   }

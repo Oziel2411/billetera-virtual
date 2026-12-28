@@ -936,10 +936,24 @@ export class VaultStore {
       if (current.decision !== 'matched' && current.decision !== 'ignored' && current.decision !== 'credit') {
         throw new domain.ValidationError('in-use');
       }
-      await this.commit([this.importRows.prepareDelete(id)], (s) => ({
-        ...s,
-        importRows: removeById(s.importRows, id),
-      }));
+      // Si esa marca le había sumado cuotas a la compra (R5), se le sacan en la misma escritura.
+      const { transactions, cards, importRows } = this.snapshot;
+      const tx = transactions.find((item) => item.id === current.transactionId);
+      const source = tx?.source;
+      const card = source?.kind === 'card' ? cards.find((item) => item.id === source.cardId) : undefined;
+      const shorter =
+        tx === undefined || card === undefined ? null : domain.shrinkPurchase(current, card, tx, importRows);
+      await this.commit(
+        [
+          this.importRows.prepareDelete(id),
+          ...(shorter === null ? [] : [await this.transactions.preparePut(shorter)]),
+        ],
+        (s) => ({
+          ...s,
+          transactions: shorter === null ? s.transactions : replaceById(s.transactions, shorter),
+          importRows: removeById(s.importRows, id),
+        }),
+      );
     });
   }
 

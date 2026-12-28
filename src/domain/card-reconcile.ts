@@ -73,11 +73,23 @@ function alreadyThere(card: Card, item: StatementDates): boolean {
   return MINIMUM_PAYMENT_KEYS.every((key) => item[key] === undefined || saved?.[key] === item[key]);
 }
 
+/** El resumen `period` tiene las fechas de su propio PDF: guardó su pago mínimo, o las fechas del que le sigue. */
+function hasOwnDates(card: Card, period: YearMonth): boolean {
+  const after = shiftMonth(period, 1);
+  return card.overrides.some(
+    (item) =>
+      (item.period === period && MINIMUM_PAYMENT_KEYS.some((key) => item[key] !== undefined)) || item.period === after,
+  );
+}
+
 /**
  * Las fechas del PDF como correcciones del resumen anterior (`period` − 1, R4b), de `period` y del
  * siguiente (decisión 11), en ese orden: así los cierres quedan crecientes. El pago mínimo va con
  * `period`. Una que no se puede aplicar (el resumen tiene pagos, o rompe las reglas de F4) se saltea
  * y se informa; con ella, también su pago mínimo.
+ *
+ * El "próximo cierre" es una estimación del banco: no pisa las fechas del resumen siguiente si ya se
+ * importó (R5). Con resúmenes en cualquier orden, movería de mes lo que ya estaba.
  */
 export function planStatementDates(
   card: Card,
@@ -85,7 +97,14 @@ export function planStatementDates(
   dates: StatementHeaderDates,
   payments: Parameters<typeof setStatementDates>[4],
   minimum: StatementMinimumPayment | null = null,
+  transactions: readonly Transaction[] = [],
+  importRows: readonly ImportRow[] = [],
 ): DatesPlan {
+  const linked = new Set<string>();
+  for (const mark of importRows) if (isStatementMark(mark) && isLinked(mark)) linked.add(mark.transactionId);
+  const imported = transactions.filter(
+    (tx) => tx.source.kind === 'card' && tx.source.cardId === card.id && linked.has(tx.id),
+  );
   let current = card;
   const applied: StatementDates[] = [];
   const skipped: { period: YearMonth; reason: SkippedDatesReason }[] = [];
@@ -99,8 +118,14 @@ export function planStatementDates(
   if (next !== null) wanted.push({ period: next, closing: dates.nextClosing, due: dates.nextDue });
   for (const item of wanted) {
     if (alreadyThere(current, item)) continue;
+    if (item.period === next && hasOwnDates(card, next)) continue;
     try {
-      current = setStatementDates(current, item.period, item.closing, item.due, payments, item);
+      const updated = setStatementDates(current, item.period, item.closing, item.due, payments, item);
+      if (item.period === next) {
+        const before = current;
+        if (imported.some((tx) => statementFor(before, tx.date) !== statementFor(updated, tx.date))) continue;
+      }
+      current = updated;
       applied.push(item);
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;
@@ -177,13 +202,14 @@ interface InstallmentKey {
   readonly count: number;
   readonly number: number;
   readonly voucher: string;
+  readonly amountMinor: number;
 }
 
 /** Las partes de la clave de un consumo (§3.4); la referencia no puede tener `|`. `null` si es de un cargo. */
 function lineKeyParts(key: string): InstallmentKey | null {
-  const [, last4 = '', , , count = '', number = '', voucher = ''] = key.split('|');
+  const [, last4 = '', , , count = '', number = '', voucher = '', , amount = ''] = key.split('|');
   if (!/^[0-9]{4}$/.test(last4)) return null;
-  return { last4, count: parseInt(count, 10), number: parseInt(number, 10), voucher };
+  return { last4, count: parseInt(count, 10), number: parseInt(number, 10), voucher, amountMinor: parseInt(amount, 10) };
 }
 
 function isStatementMark(mark: ImportRow): boolean {
@@ -191,19 +217,19 @@ function isStatementMark(mark: ImportRow): boolean {
 }
 
 /**
- * La compra en cuotas que la app ya tiene para la clave de compra de la línea (decisión 6): la de
- * una marca importada o vinculada de otra cuota, si el movimiento existe. Con varias, la del mismo
+ * Las compras en cuotas que la app ya tiene para la clave de compra de la línea (decisión 6): las de
+ * una marca importada o vinculada de otra cuota, si el movimiento existe. Primero, las del mismo
  * COMPROBANTE. Una compra que ya tiene ese número de cuota en otra línea es otra compra igual del mismo
  * día (R5). Solo para cuotas: en un pago, dos compras iguales el mismo día son dos compras.
  */
-export function planTransactionFor(
+function plansFor(
   line: StatementLine,
   importRows: readonly ImportRow[],
   transactions: readonly Transaction[],
   excluded: ReadonlySet<string> = new Set(),
-): Transaction | null {
+): Transaction[] {
   const installment = line.installment;
-  if (installment === null || installment.count < 2) return null;
+  if (installment === null || installment.count < 2) return [];
   const byId = new Map(transactions.map((tx) => [tx.id, tx]));
   const found = new Map<string, { readonly tx: Transaction; sameVoucher: boolean }>();
   const other = new Set<string>(excluded);
@@ -219,7 +245,19 @@ export function planTransactionFor(
     found.set(tx.id, entry);
   }
   const plans = [...found.values()].filter((entry) => !other.has(entry.tx.id));
-  return (plans.find((entry) => entry.sameVoucher) ?? plans[0])?.tx ?? null;
+  return [...plans.filter((entry) => entry.sameVoucher), ...plans.filter((entry) => !entry.sameVoucher)].map(
+    (entry) => entry.tx,
+  );
+}
+
+/** La compra en cuotas que la app ya tiene para la línea, o `null`. */
+export function planTransactionFor(
+  line: StatementLine,
+  importRows: readonly ImportRow[],
+  transactions: readonly Transaction[],
+  excluded: ReadonlySet<string> = new Set(),
+): Transaction | null {
+  return plansFor(line, importRows, transactions, excluded)[0] ?? null;
 }
 
 /**
@@ -272,6 +310,44 @@ export function extendPurchase(line: StatementLine, card: Card, tx: Transaction,
   const text = tx.note.startsWith(label) ? tx.note.slice(label.length) : null;
   const note = text === null ? tx.note : clipNote(number === 1 ? text : `${restLabel(number, count)}${text}`);
   return { ...tx, date, amountMinor, note, source: { ...tx.source, installments: count - number + 1 } };
+}
+
+/**
+ * Al desmarcar "Ya lo cargué" (R5): la compra sin las cuotas que esa marca le había sumado. Solo con una
+ * compra creada como "lo que falta" al importar una cuota posterior, y si la desmarcada es su primera cuota:
+ * si no, no se sabe si la cuota ya estaba (por ejemplo, cargada a mano). `null` si no hay nada que deshacer.
+ */
+export function shrinkPurchase(
+  mark: ImportRow,
+  card: Card,
+  tx: Transaction,
+  importRows: readonly ImportRow[],
+): Transaction | null {
+  if (mark.decision !== 'matched' || !isStatementMark(mark) || mark.transactionId !== tx.id) return null;
+  const own = lineKeyParts(mark.key);
+  if (own === null || !(own.count > 1) || tx.source.kind !== 'card' || tx.source.cardId !== card.id) return null;
+  if (own.count - tx.source.installments + 1 !== own.number) return null;
+  let first = Infinity;
+  let created = false;
+  for (const other of importRows) {
+    if (other.id === mark.id || !isStatementMark(other) || !isLinked(other) || other.transactionId !== tx.id) continue;
+    const parts = lineKeyParts(other.key);
+    if (parts?.count !== own.count || parts.number <= own.number) continue;
+    first = Math.min(first, parts.number);
+    if (other.decision === 'imported') created = true;
+  }
+  if (!created) return null;
+  const charge = chargesOf(card, tx)[0];
+  if (charge === undefined || charge.period === null) return null;
+  if (!(Math.abs(charge.amountMinor - own.amountMinor) < own.count)) return null;
+  const amountMinor = tx.amountMinor - own.amountMinor * (first - own.number);
+  const period = shiftMonth(charge.period, first - own.number);
+  const date = period === null ? null : closingOf(card, period);
+  if (date === null || !Number.isSafeInteger(amountMinor) || amountMinor < 1) return null;
+  const label = restLabel(own.number, own.count);
+  const text = tx.note.startsWith(label) ? tx.note.slice(label.length) : own.number === 1 ? tx.note : null;
+  const note = text === null ? tx.note : clipNote(`${restLabel(first, own.count)}${text}`);
+  return { ...tx, date, amountMinor, note, source: { ...tx.source, installments: own.count - first + 1 } };
 }
 
 /** La compra tiene en `period` un cargo de esa moneda con el monto de la cuota (± el redondeo del reparto). */
@@ -355,15 +431,6 @@ export function cardIdForLast4(
     if (tx?.source.kind === 'card') return tx.source.cardId;
   }
   return null;
-}
-
-/** Las tarjetas de la app que ya tienen consumos importados de un resumen. */
-export function cardsWithStatements(importRows: readonly ImportRow[], transactions: readonly Transaction[]): Set<string> {
-  const linked = new Set<string>();
-  for (const mark of importRows) if (isStatementMark(mark) && isLinked(mark)) linked.add(mark.transactionId);
-  const ids = new Set<string>();
-  for (const tx of transactions) if (tx.source.kind === 'card' && linked.has(tx.id)) ids.add(tx.source.cardId);
-  return ids;
 }
 
 /**
@@ -479,6 +546,7 @@ export function classifyStatement(
   const pending: StatementPending[] = [];
   const charges: StatementCharge[] = [];
   const autoTaken = new Set<string>();
+  const unresolved: StatementLine[] = [];
 
   for (const line of statement.lines) {
     const mark = marks.get(line.key);
@@ -491,15 +559,20 @@ export function classifyStatement(
       } else processed.push({ item: line, mark });
       continue;
     }
-    const plan = planTransactionFor(line, importRows, transactions, autoTaken);
-    if (plan !== null && !line.credit) {
-      const covered = hasChargeInPeriod(card, plan, period, line);
-      if (covered || installmentLink(line, card, plan, period) === 'extends') {
-        autoTaken.add(plan.id);
-        auto.push({ line, transactionId: plan.id, ...(covered ? {} : { extends: true as const }) });
-        continue;
-      }
+    // Con varias compras del mismo día, comercio y cuotas: la que coincide en monto y mes (R5).
+    const plans = line.credit ? [] : plansFor(line, importRows, transactions, autoTaken);
+    const covering = plans.find((tx) => hasChargeInPeriod(card, tx, period, line));
+    const plan = covering ?? plans.find((tx) => installmentLink(line, card, tx, period) === 'extends');
+    if (plan === undefined) {
+      unresolved.push(line);
+      continue;
     }
+    autoTaken.add(plan.id);
+    auto.push({ line, transactionId: plan.id, ...(covering === undefined ? { extends: true as const } : {}) });
+  }
+  // Después de repartir las que se marcan solas: una compra que ya tomó otra línea no es de esta.
+  for (const line of unresolved) {
+    const plan = planTransactionFor(line, importRows, transactions, autoTaken);
     const purchase = plan === null ? purchaseFor(line, card, period) : null;
     const first = purchase === null ? null : statementFor(card, purchase.date);
     pending.push({ line, plan, purchase, outOfPeriod: first !== null && first !== period ? first : null });

@@ -28,12 +28,19 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
+  /** La categoría que tenía la fila antes de abrir "Nueva categoría…": vuelve al cancelar. */
+  const previousRef = useRef('');
 
   function close(): void {
     setCreating(false);
     setName('');
     setIcon('');
     setError(null);
+  }
+
+  function cancel(): void {
+    close();
+    if (previousRef.current !== '') onChange(previousRef.current);
   }
 
   async function create(): Promise<void> {
@@ -61,7 +68,10 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
         disabled={disabled || busy}
         onChange={(event) => {
           if (event.target.value === NEW_OPTION) {
+            // Sin categoría mientras tanto: guardar ahora no la carga con la anterior.
+            previousRef.current = value;
             setCreating(true);
+            if (value !== '') onChange('');
             return;
           }
           close();
@@ -117,7 +127,7 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
             <button type="submit" disabled={busy || disabled}>
               Crear y elegir
             </button>
-            <button type="button" className="secondary" disabled={busy} onClick={close}>
+            <button type="button" className="secondary" disabled={busy} onClick={cancel}>
               Cancelar
             </button>
           </div>
