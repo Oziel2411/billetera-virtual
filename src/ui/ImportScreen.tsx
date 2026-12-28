@@ -16,6 +16,7 @@ import {
 } from '../domain';
 import type { Category, GaliciaStatement, LocalDate, MpReport, MpRow, PendingRow, ProcessedRow } from '../domain';
 import { CardStatementImport } from './CardStatementImport';
+import { CategorySelect } from './CategorySelect';
 import { CreditForm } from './CreditsSection';
 import {
   importBatchErrorMessage,
@@ -370,7 +371,7 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
         </p>
       )}
 
-      {statement !== null && <CardStatementImport key={statement.dates.closing} statement={statement} snapshot={snapshot} store={store} />}
+      {statement !== null && <CardStatementImport key={`${statement.dates.closing}|${statement.cards.map((item) => item.last4).join(',')}`} statement={statement} snapshot={snapshot} store={store} />}
 
       {report !== null && classified !== null && (
         <>
@@ -607,22 +608,17 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                               </button>
                             )}
                             {!consumerCredit && (
-                              <select
-                                aria-label={`Categoría de la fila de las ${row.time}`}
+                              <CategorySelect
+                                label={`Categoría de la fila de las ${row.time}`}
                                 value={choice?.kind === 'category' ? choice.categoryId : ''}
+                                categories={categories}
+                                kind={row.direction === 'out' ? 'expense' : 'income'}
+                                store={store}
                                 disabled={busy}
-                                onChange={(event) => {
-                                  const categoryId = event.target.value;
+                                onChange={(categoryId) => {
                                   choose(row, categoryId === '' ? null : { kind: 'category', categoryId });
                                 }}
-                              >
-                                <option value="">Categoría…</option>
-                                {categories.map((category) => (
-                                  <option key={category.id} value={category.id}>
-                                    {categoryLabel(category)}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                             )}
                             <button
                               type="button"

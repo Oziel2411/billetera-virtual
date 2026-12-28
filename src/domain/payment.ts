@@ -63,6 +63,14 @@ export function usdFromArs(ars: number, rate: number): number {
   return Math.floor((scaled + rate) / doubleRate);
 }
 
+/** Centavos de pesos que cuestan `usd` centavos de dólar a `rate` centavos de peso por dólar, al más cercano (R5). */
+export function arsForUsd(usd: number, rate: number): number {
+  if (!Number.isSafeInteger(usd) || usd < 1 || !Number.isSafeInteger(rate) || rate < 1) invalidPayment();
+  const scaled = usd * rate;
+  if (!Number.isSafeInteger(scaled + 50)) invalidPayment();
+  return Math.floor((scaled + 50) / 100);
+}
+
 function parseConversion(value: unknown): PaymentConversion {
   if (!isRecord(value)) throw new InvalidEntityError('payment.conversion', 'root');
   return {

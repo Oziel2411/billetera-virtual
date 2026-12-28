@@ -182,6 +182,9 @@ export function HomeScreen() {
         <CardsScreen
           snapshot={snapshot}
           store={store}
+          onOpenImport={() => {
+            go('import');
+          }}
           onOpenRecurring={() => {
             go('recurring');
           }}

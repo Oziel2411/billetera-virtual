@@ -68,7 +68,7 @@ export {
   statementTotals,
 } from './statement';
 export type { PendingMinimum, StatementBalance } from './statement';
-export { DOLLAR_TYPES, createPayment, parsePayment, usdFromArs } from './payment';
+export { DOLLAR_TYPES, createPayment, parsePayment, arsForUsd, usdFromArs } from './payment';
 export type { CardPayment, DollarType, PaymentConversion, PaymentInput } from './payment';
 export { MAX_INSTALLMENTS, createTransaction, parseTransaction, updateTransaction } from './transaction';
 export type { Transaction, TransactionContext, TransactionInput, TransactionSource } from './transaction';
@@ -177,10 +177,15 @@ export type {
 export {
   PERIOD_WARNING_DAYS,
   cancelCandidates,
+  cardDaysFrom,
+  cardIdForLast4,
+  cardsWithStatements,
   chargeDateOf,
   chargeNote,
   classifyStatement,
+  extendPurchase,
   hasChargeInPeriod,
+  installmentLink,
   matchCardCandidates,
   planStatementDates,
   planTransactionFor,

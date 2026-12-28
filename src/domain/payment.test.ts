@@ -6,6 +6,7 @@ import {
   archiveCard,
   createPayment,
   parsePayment,
+  arsForUsd,
   usdFromArs,
 } from './index';
 import type { Card, CardPayment, PaymentInput, ValidationCode } from './index';
@@ -31,6 +32,26 @@ const ars: PaymentInput = {
 };
 const conversion = { paidArsMinor: 12_345_000, rateMinor: 123_450, dollarType: 'mep' } as const;
 const usdInPesos: PaymentInput = { ...ars, debtCurrency: 'USD', appliedMinor: 10_000, conversion };
+
+describe('arsForUsd (pago total de dólares en pesos, R5)', () => {
+  it('redondea al centavo más cercano', () => {
+    expect(arsForUsd(10_000, 123_450)).toBe(12_345_000);
+    expect(arsForUsd(1, 150)).toBe(2);
+    expect(arsForUsd(1, 149)).toBe(1);
+  });
+
+  it('los pesos calculados cancelan exactamente esos dólares, con cualquier cotización de $ 1 o más', () => {
+    for (const usd of [1, 7, 1_999, 2_000, 123_457]) {
+      for (const rate of [100, 101, 99_999, 145_000, 145_033]) expect(usdFromArs(arsForUsd(usd, rate), rate)).toBe(usd);
+    }
+  });
+
+  it('rechaza datos inválidos o que desbordan', () => {
+    for (const [usd, rate] of [[0, 100], [100, 0], [1.5, 100], [Number.MAX_SAFE_INTEGER, 100]] as const) {
+      expect(() => arsForUsd(usd, rate)).toThrow(ValidationError);
+    }
+  });
+});
 
 describe('usdFromArs', () => {
   it('$ 123.450,00 a $ 1.234,50 da US$ 100,00', () => {

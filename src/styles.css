@@ -1533,6 +1533,17 @@ select optgroup {
   gap: 0.5rem;
 }
 
+/* "Nueva categoría…" ocupa todo el ancho, debajo del selector y del botón. */
+.import-row-actions .new-category {
+  grid-column: 1 / -1;
+  order: 1;
+}
+
+.new-category {
+  display: grid;
+  gap: 0.75rem;
+}
+
 .import-save {
   position: sticky;
   bottom: 0;

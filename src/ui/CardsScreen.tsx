@@ -6,6 +6,7 @@ import type { VaultSnapshot, VaultStore } from '../app';
 import {
   AmountParseError,
   DOLLAR_TYPES,
+  arsForUsd,
   chargesInPeriod,
   closingOf,
   dueOf,
@@ -86,6 +87,8 @@ interface CardsScreenProps {
   readonly onBack?: () => void;
   /** Abre Recurrentes desde un vencimiento (F11). */
   readonly onOpenRecurring?: () => void;
+  /** Abre Importar para agregar una tarjeta con su resumen (R5). */
+  readonly onOpenImport?: () => void;
 }
 
 /** Un día de 1 o 2 dígitos; cualquier otra cosa da NaN y el dominio responde `invalid-day`. */
@@ -165,6 +168,17 @@ function previewCancelled(arsText: string, rateText: string): number | null {
   }
 }
 
+/** Los pesos (centavos) que cuesta pagar todos los dólares a esa cotización; `null` si no se puede calcular. */
+function previewTotalArs(usdMinor: number, rateText: string): number | null {
+  const rate = previewAmount(rateText);
+  if (rate === null) return null;
+  try {
+    return arsForUsd(usdMinor, rate);
+  } catch {
+    return null;
+  }
+}
+
 /** La moneda con saldo pendiente; si hay de las dos (o de ninguna), ARS. */
 function defaultDebtCurrency(balance: Record<Currency, number> | null): Currency {
   if (balance !== null && balance.ARS <= 0 && balance.USD > 0) return 'USD';
@@ -185,6 +199,7 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
   const { busy, run, clearError } = guard;
   const [debtCurrency, setDebtCurrency] = useState<Currency>(() => defaultDebtCurrency(balance));
   const [paidIn, setPaidIn] = useState<'USD' | 'ARS'>('USD');
+  const [otherAmount, setOtherAmount] = useState(false);
   const [amountText, setAmountText] = useState('');
   const [rateText, setRateText] = useState('');
   const [dollarType, setDollarType] = useState<DollarType | null>(null);
@@ -193,6 +208,10 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
   const payTarget = `${target}:pay`;
   const inPesos = debtCurrency === 'USD' && paidIn === 'ARS';
   const cancelled = inPesos ? previewCancelled(amountText, rateText) : null;
+  /** Lo que falta pagar en esa moneda: el "Pago total" (R5). */
+  const remaining = Math.max(balance?.[debtCurrency] ?? 0, 0);
+  const payAll = remaining > 0 && !otherAmount;
+  const totalArs = inPesos && payAll ? previewTotalArs(remaining, rateText) : null;
 
   function touch(): void {
     clearError(payTarget);
@@ -200,7 +219,7 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
   }
 
   function build(): PaymentInput | null {
-    const amount = readAmount(amountText);
+    const amount = payAll ? { minor: remaining } : readAmount(amountText);
     if ('message' in amount) {
       setFormError(amount.message);
       return null;
@@ -216,6 +235,17 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
     if (dollarType === null) {
       setFormError('Elegí el tipo de dólar.');
       return null;
+    }
+    if (payAll) {
+      if (totalArs === null) {
+        setFormError('Revisá la cotización.');
+        return null;
+      }
+      return {
+        ...base,
+        appliedMinor: remaining,
+        conversion: { paidArsMinor: totalArs, rateMinor: rate.minor, dollarType },
+      };
     }
     let applied: number;
     try {
@@ -274,15 +304,37 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
           ))}
         </div>
       )}
-      <input
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        placeholder={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
-        aria-label={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
-        value={amountText}
-        onChange={(event) => { touch(); setAmountText(event.target.value); }}
-      />
+      {remaining > 0 && (
+        <div className="chips" role="group" aria-label="Cuánto pagaste">
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={payAll}
+            onClick={() => { touch(); setOtherAmount(false); }}
+          >
+            Pago total: {formatMoney({ amountMinor: remaining, currency: debtCurrency })}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={!payAll}
+            onClick={() => { touch(); setOtherAmount(true); }}
+          >
+            Otro monto
+          </button>
+        </div>
+      )}
+      {!payAll && (
+        <input
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
+          aria-label={inPesos || debtCurrency === 'ARS' ? 'Pesos pagados' : 'Dólares pagados'}
+          value={amountText}
+          onChange={(event) => { touch(); setAmountText(event.target.value); }}
+        />
+      )}
       {inPesos && (
         <>
           <input
@@ -308,9 +360,13 @@ function PaymentForm({ card, period, target, balance, store, guard, onClose }: P
             ))}
           </div>
           <p className="hint">
-            {cancelled === null
-              ? 'Escribí los pesos y la cotización para ver los dólares cancelados.'
-              : `= ${formatMoney({ amountMinor: cancelled, currency: 'USD' })} cancelados`}
+            {payAll
+              ? totalArs === null
+                ? 'Escribí la cotización para ver cuántos pesos son.'
+                : `= ${formatMoney({ amountMinor: totalArs, currency: 'ARS' })} pagados`
+              : cancelled === null
+                ? 'Escribí los pesos y la cotización para ver los dólares cancelados.'
+                : `= ${formatMoney({ amountMinor: cancelled, currency: 'USD' })} cancelados`}
           </p>
         </>
       )}
@@ -977,7 +1033,7 @@ function NewCardForm({ store, guard }: { readonly store: VaultStore; readonly gu
   );
 }
 
-export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsScreenProps) {
+export function CardsScreen({ snapshot, store, onBack, onOpenRecurring, onOpenImport }: CardsScreenProps) {
   const guard = useGuardedRun();
   const cards = useMemo(() => orderCards(snapshot.cards), [snapshot.cards]);
 
@@ -1011,6 +1067,14 @@ export function CardsScreen({ snapshot, store, onBack, onOpenRecurring }: CardsS
         />
       ))}
       {store !== null && <NewCardForm store={store} guard={guard} />}
+      {store !== null && onOpenImport !== undefined && (
+        <div className="card-from-statement">
+          <p className="hint">¿Tenés el resumen de la Visa de Galicia en PDF? La tarjeta se crea con sus datos.</p>
+          <button type="button" className="secondary" onClick={onOpenImport}>
+            Agregar con el resumen
+          </button>
+        </div>
+      )}
       <CreditsSection snapshot={snapshot} store={store} />
     </main>
   );

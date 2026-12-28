@@ -3,10 +3,8 @@ import type { SyntheticEvent } from 'react';
 import { orderCategories } from '../app';
 import type { VaultSnapshot, VaultStore } from '../app';
 import type { CategoryKind } from '../domain';
+import { DEFAULT_CATEGORY_ICON } from './CategorySelect';
 import { categoryErrorMessage } from './error-messages';
-
-/** Si no se elige un emoji. */
-const DEFAULT_ICON = '🏷️';
 
 interface CategorySettingsProps {
   readonly snapshot: VaultSnapshot;
@@ -49,7 +47,7 @@ export function CategorySettings({ snapshot, store }: CategorySettingsProps) {
   function onCreate(event: SyntheticEvent<HTMLFormElement>): void {
     event.preventDefault();
     void run(async () => {
-      const created = await store.createCategory({ name, icon: icon.trim() === '' ? DEFAULT_ICON : icon, kind });
+      const created = await store.createCategory({ name, icon: icon.trim() === '' ? DEFAULT_CATEGORY_ICON : icon, kind });
       setName('');
       setIcon('');
       return `Listo: agregaste ${created.icon} ${created.name}.`;

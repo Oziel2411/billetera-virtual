@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   cancelCandidates,
+  cardDaysFrom,
+  cardIdForLast4,
+  extendPurchase,
+  installmentLink,
   classifyStatement,
   matchCardCandidates,
   parseGaliciaVisa,
@@ -221,15 +225,15 @@ describe('classifyStatement', () => {
 });
 
 describe('matchCardCandidates (decisión 7)', () => {
-  it('en un pago: mismo monto a ±1 día sí, a 2 días no', () => {
+  it('en un pago: mismo monto a ±3 días sí, a 4 días no (R5)', () => {
     const line = lineOf(SINGLE);
     const txs = [
       cardTx('t-igual', '2026-11-03', 33_333_33),
       cardTx('t-antes', '2026-11-02', 33_333_33),
-      cardTx('t-lejos', '2026-11-05', 33_333_33),
+      cardTx('t-lejos', '2026-11-07', 33_333_33),
       cardTx('t-otro-monto', '2026-11-03', 33_333_34),
     ];
-    expect(matchCardCandidates(line, VISA.id, txs, new Set()).map((tx) => tx.id)).toStrictEqual(['t-igual', 't-antes']);
+    expect(matchCardCandidates(line, VISA, NOV, txs, new Set()).map((tx) => tx.id)).toStrictEqual(['t-igual', 't-antes']);
   });
 
   it('otra tarjeta, otra moneda, en cuotas o ya vinculada no son candidatas', () => {
@@ -240,7 +244,7 @@ describe('matchCardCandidates (decisión 7)', () => {
       cardTx('t-cuotas', '2026-11-03', 33_333_33, { installments: 3 }),
       cardTx('t-tomada', '2026-11-03', 33_333_33),
     ];
-    expect(matchCardCandidates(line, VISA.id, txs, new Set(['t-tomada']))).toStrictEqual([]);
+    expect(matchCardCandidates(line, VISA, NOV, txs, new Set(['t-tomada']))).toStrictEqual([]);
   });
 
   it('en cuotas: el total difiere de cuota × MM en menos de MM centavos', () => {
@@ -248,10 +252,10 @@ describe('matchCardCandidates (decisión 7)', () => {
     const txs = [
       cardTx('t-justo', '2026-11-12', 30_000_00, { installments: 6 }),
       cardTx('t-borde', '2026-11-12', 30_000_05, { installments: 6 }),
-      cardTx('t-fuera', '2026-11-12', 30_000_06, { installments: 6 }),
+      cardTx('t-fuera', '2026-11-12', 30_100_00, { installments: 6 }),
       cardTx('t-otras-cuotas', '2026-11-12', 30_000_00, { installments: 3 }),
     ];
-    expect(matchCardCandidates(line, VISA.id, txs, new Set()).map((tx) => tx.id)).toStrictEqual(['t-borde', 't-justo']);
+    expect(matchCardCandidates(line, VISA, NOV, txs, new Set()).map((tx) => tx.id)).toStrictEqual(['t-borde', 't-justo']);
   });
 
   it('las otras cuotas de la misma compra no cuentan como "ya vinculada"', () => {
@@ -353,5 +357,65 @@ describe('planStatementDates: el resumen anterior y el pago mínimo (R4b)', () =
     const locked = planStatementDates(CARD, NOV, statement.dates, [paidNov], statement.minimumPayment);
     expect(locked.applied.some((item) => item.minimumPaymentMinor !== undefined)).toBe(false);
     expect(locked.skipped.map((item) => item.period)).toContain(NOV);
+  });
+});
+
+describe('resúmenes viejos (R5)', () => {
+  const OCT = '2026-10' as YearMonth;
+  const rest = cardTx('t-resto', '2026-11-27', 8_000_00, { installments: 4, note: 'Cuotas 3 a 6 de 6 · TIENDA EJEMPLO' });
+
+  it('la cuota anterior extiende "lo que falta": mismo id, una cuota más y la nota al día', () => {
+    const line = lineOf({ ...PLAN_03, installment: '02/06' });
+    expect(installmentLink(line, VISA, rest, OCT)).toBe('extends');
+    expect(extendPurchase(line, VISA, rest, OCT)).toStrictEqual({
+      ...rest,
+      date: '2026-10-27',
+      amountMinor: 10_000_00,
+      note: 'Cuotas 2 a 6 de 6 · TIENDA EJEMPLO',
+      source: { kind: 'card', cardId: VISA.id, installments: 5 },
+    });
+  });
+
+  it('la cuota 1 la completa con la fecha real; una nota escrita a mano no se toca', () => {
+    const line = lineOf({ ...PLAN_03, installment: '01/06' });
+    const longer = extendPurchase(line, VISA, { ...rest, note: 'Regalo' }, '2026-09' as YearMonth);
+    expect(longer).toMatchObject({ date: '2026-09-06', amountMinor: 12_000_00, note: 'Regalo', source: { installments: 6 } });
+  });
+
+  it('no extiende si no coinciden el mes, el monto, la moneda o la tarjeta', () => {
+    const line = lineOf({ ...PLAN_03, installment: '02/06' });
+    expect(installmentLink(line, VISA, rest, '2026-09' as YearMonth)).toBeNull();
+    expect(installmentLink(line, VISA, { ...rest, amountMinor: 9_000_00 }, OCT)).toBeNull();
+    expect(installmentLink(line, VISA, { ...rest, currency: 'USD' }, OCT)).toBeNull();
+    expect(installmentLink(line, OTHER, rest, OCT)).toBeNull();
+    expect(installmentLink(lineOf({ ...PLAN_03, installment: '03/06' }), VISA, rest, NOV)).toBe('covers');
+  });
+
+  it('una marca con el mismo número de cuota es de otra compra; con otro número, puede ser la misma aunque cambie la clave', () => {
+    const line = lineOf({ ...PLAN_03, installment: '02/06' });
+    const sameNumber = lineOf({ ...PLAN_03, installment: '02/06', reference: 'OTRA EJEMPLO' });
+    const otherNumber = lineOf({ ...PLAN_03, reference: 'OTRO TEXTO' });
+    expect(takenTransactionIds([markOf(sameNumber.key, 't-a')], line).has('t-a')).toBe(true);
+    expect(takenTransactionIds([markOf(otherNumber.key, 't-a')], line).has('t-a')).toBe(false);
+  });
+
+  it('la tarjeta se reconoce por los últimos 4 de las marcas', () => {
+    const line = lineOf(SINGLE);
+    const txs = [cardTx('t1', '2026-11-03', 33_333_33, { cardId: OTHER.id })];
+    expect(cardIdForLast4([line.cardLast4], [markOf(line.key, 't1')], txs)).toBe(OTHER.id);
+    expect(cardIdForLast4(['0000'], [markOf(line.key, 't1')], txs)).toBeNull();
+  });
+
+  it('los días de la tarjeta nueva salen del PDF, y dejan aplicar todas sus fechas', () => {
+    const dates = statementOf([SINGLE]).dates;
+    expect(cardDaysFrom(dates)).toStrictEqual({ closingDay: 27, dueDay: 9 });
+    // El de diciembre cerró el 2 de enero: el día de cierre sale de otro de los tres.
+    const january = parseGaliciaVisa(
+      statementItems({ consumos: [SINGLE], dates: ['27-Nov-26', '09-Dic-26', '02-Ene-27', '13-Ene-27', '28-Ene-27', '09-Feb-27'] }),
+    ).dates;
+    const card: Card = { ...VISA, ...cardDaysFrom(january) };
+    const period = statementPeriodOf(card, january.closing);
+    expect(period?.period).toBe('2026-12');
+    expect(planStatementDates(card, '2026-12' as YearMonth, january, []).skipped).toStrictEqual([]);
   });
 });

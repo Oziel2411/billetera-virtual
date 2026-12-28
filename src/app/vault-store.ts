@@ -102,7 +102,10 @@ export type CardStatementDecision =
   | { readonly kind: 'create'; readonly line: StatementLine; readonly categoryId: string }
   /** Un interés, el IVA, una percepción u otro cargo: un gasto en pesos con la tarjeta (decisión 9). */
   | { readonly kind: 'charge'; readonly charge: StatementCharge; readonly categoryId: string }
-  /** "Ya lo cargué", y las cuotas de una compra que ya está (se marcan solas). */
+  /**
+   * "Ya lo cargué", y las cuotas de una compra que ya está (se marcan solas). Si la cuota es más vieja que las
+   * cargadas de "lo que falta", la compra se extiende hacia atrás (R5).
+   */
   | { readonly kind: 'match'; readonly line: StatementLine; readonly transactionId: string }
   | { readonly kind: 'ignore'; readonly item: StatementLine | StatementCharge }
   /** "Anular la compra": un crédito borra la compra del mismo monto (decisión 8). */
@@ -965,8 +968,10 @@ export class VaultStore {
       const deletedTransactionIds = new Set<string>();
       const newMarks: ImportRow[] = [];
       const replacedMarks = new Map<string, ImportRow>();
-      /** Movimientos vinculados en este lote, con la clave de compra de la línea (vacía si no es una cuota). */
-      const linkedInBatch = new Map<string, string>();
+      /** Movimientos vinculados en este lote. */
+      const linkedInBatch = new Set<string>();
+      /** Compras en cuotas a las que este resumen les suma cuotas más viejas (R5). */
+      const extended = new Map<string, Transaction>();
       let rowCount = 0;
 
       const claim = (key: string): void => {
@@ -982,14 +987,9 @@ export class VaultStore {
         const category = s.categories.find((item) => item.id === categoryId);
         if (category === undefined || category.kind !== 'expense') throw new domain.ValidationError('unknown-category');
       };
-      const isPlanLine = (line: StatementLine): boolean => line.installment !== null && line.installment.count > 1;
       /** Un movimiento vinculado a otra cosa que no sea otra cuota de la misma compra. */
-      const takenByOther = (txId: string, line: StatementLine): boolean => {
-        const purchaseKey = isPlanLine(line) ? line.purchaseKey : '';
-        const inBatch = linkedInBatch.get(txId);
-        if (inBatch !== undefined && (inBatch === '' || inBatch !== purchaseKey)) return true;
-        return domain.takenTransactionIds(s.importRows, line).has(txId);
-      };
+      const takenByOther = (txId: string, line: StatementLine): boolean =>
+        domain.takenTransactionIds([...s.importRows, ...newMarks], line).has(txId);
 
       for (const decision of input.decisions) {
         const item = itemOfDecision(decision);
@@ -1020,7 +1020,7 @@ export class VaultStore {
                 ctx,
               );
               newTransactions.push(tx);
-              linkedInBatch.set(tx.id, isPlanLine(line) ? line.purchaseKey : '');
+              linkedInBatch.add(tx.id);
               mark(line.key, 'imported', tx.id);
               break;
             }
@@ -1044,21 +1044,31 @@ export class VaultStore {
                 ctx,
               );
               newTransactions.push(tx);
-              linkedInBatch.set(tx.id, '');
+              linkedInBatch.add(tx.id);
               mark(charge.key, 'imported', tx.id);
               break;
             }
             case 'match': {
               const line = decision.line;
-              claim(line.key);
               const tx = txById.get(decision.transactionId);
               if (tx === undefined || deletedTransactionIds.has(tx.id)) throw new domain.ValidationError('not-found');
               if (tx.source.kind !== 'card' || tx.source.cardId !== card.id || tx.currency !== line.currency) {
                 throw new domain.ValidationError('invalid-amount');
               }
-              if (takenByOther(tx.id, line)) throw new domain.ValidationError('already-imported');
-              linkedInBatch.set(tx.id, isPlanLine(line) ? line.purchaseKey : '');
-              mark(line.key, 'matched', tx.id);
+              // Una cuota más vieja que las cargadas: la compra se extiende, no se crea otra (R5).
+              const longer = domain.extendPurchase(line, card, tx, input.period);
+              const marked = s.importRows.some(
+                (row) => row.key === line.key && row.decision === 'matched' && row.transactionId === tx.id,
+              );
+              if (longer === null || !marked) claim(line.key);
+              else rowCount++;
+              if (takenByOther(tx.id, line) && !marked) throw new domain.ValidationError('already-imported');
+              linkedInBatch.add(tx.id);
+              if (longer !== null) {
+                extended.set(tx.id, longer);
+                txById.set(tx.id, longer);
+              }
+              if (!marked) mark(line.key, 'matched', tx.id);
               break;
             }
             case 'ignore': {
@@ -1108,7 +1118,7 @@ export class VaultStore {
       const unpaidCredits = this.creditsUnpaidBy(deletedTransactionIds);
       const ops: WriteOp[] = [
         ...(cardChanged ? [await this.cards.preparePut(card)] : []),
-        ...(await Promise.all(newTransactions.map((tx) => this.transactions.preparePut(tx)))),
+        ...(await Promise.all([...extended.values(), ...newTransactions].map((tx) => this.transactions.preparePut(tx)))),
         ...[...deletedTransactionIds].map((txId) => this.transactions.prepareDelete(txId)),
         ...(await Promise.all([...replacedMarks.values(), ...newMarks].map((item) => this.importRows.preparePut(item)))),
         // Un gasto anulado que pagaba cuotas: esas cuotas vuelven a sin pagar en la misma escritura (F11).
@@ -1120,7 +1130,9 @@ export class VaultStore {
           credits: withReplaced(current.credits, unpaidCredits),
           cards: cardChanged ? replaceById(current.cards, card) : current.cards,
           transactions: [
-            ...current.transactions.filter((tx) => !deletedTransactionIds.has(tx.id)),
+            ...current.transactions
+              .filter((tx) => !deletedTransactionIds.has(tx.id))
+              .map((tx) => extended.get(tx.id) ?? tx),
             ...newTransactions,
           ],
           importRows: [

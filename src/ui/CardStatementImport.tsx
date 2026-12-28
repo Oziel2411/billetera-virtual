@@ -3,13 +3,15 @@ import { orderCards, orderCategories } from '../app';
 import type { CardStatementDecision, VaultSnapshot, VaultStore } from '../app';
 import {
   PERIOD_WARNING_DAYS,
-  STATEMENT_PROVIDER,
   cancelCandidates,
+  cardDaysFrom,
+  cardIdForLast4,
+  cardsWithStatements,
   classifyStatement,
   formatDayLabel,
   formatMoney,
   formatMonthLabel,
-  isLinked,
+  installmentLink,
   matchCardCandidates,
   planStatementDates,
   shiftMonth,
@@ -28,7 +30,8 @@ import type {
   StatementPending,
   Transaction,
 } from '../domain';
-import { cardStatementBatchErrorMessage, unmarkErrorMessage } from './error-messages';
+import { CategorySelect } from './CategorySelect';
+import { cardErrorMessage, cardStatementBatchErrorMessage, unmarkErrorMessage } from './error-messages';
 import { decisionLabel, plural } from './import-text';
 import { CHARGES_CATEGORY, installmentLabel, lineAmount, minimumAmounts, minimumLabel, rateLabel } from './statement-text';
 
@@ -58,17 +61,84 @@ function byDay(items: readonly StatementPending[]): { date: LocalDate; items: St
   return groups;
 }
 
-/** La tarjeta de la última importación de un resumen, si sigue activa; si no, la primera. */
-function defaultCard(cards: readonly Card[], snapshot: VaultSnapshot): Card | null {
-  const txById = new Map(snapshot.transactions.map((tx) => [tx.id, tx]));
-  for (let index = snapshot.importRows.length - 1; index >= 0; index--) {
-    const mark = snapshot.importRows[index];
-    if (mark === undefined || mark.provider !== STATEMENT_PROVIDER || !isLinked(mark)) continue;
-    const tx = txById.get(mark.transactionId);
-    const card = tx?.source.kind === 'card' ? cards.find((item) => tx.source.kind === 'card' && item.id === tx.source.cardId) : undefined;
-    if (card !== undefined) return card;
+/**
+ * La tarjeta del resumen (R5): la que ya tiene resúmenes de esos últimos 4 o, la primera vez, la única que
+ * hay. Si no, `null`: la elige el usuario, para no mezclar los consumos de dos tarjetas.
+ */
+function defaultCard(statement: GaliciaStatement, cards: readonly Card[], snapshot: VaultSnapshot): Card | null {
+  const known = cardIdForLast4(statement.cards.map((item) => item.last4), snapshot.importRows, snapshot.transactions);
+  const only = cards.length === 1 ? cards[0] : undefined;
+  const fallback =
+    only !== undefined && !cardsWithStatements(snapshot.importRows, snapshot.transactions).has(only.id) ? only : undefined;
+  return cards.find((item) => item.id === known) ?? fallback ?? null;
+}
+
+/** El valor de la opción "Nueva tarjeta…". */
+const NEW_CARD = 'nueva tarjeta';
+
+interface StatementCardFormProps {
+  readonly statement: GaliciaStatement;
+  readonly store: VaultStore;
+  readonly onCreated: (card: Card) => void;
+}
+
+/** Crear la tarjeta con los datos del resumen (R5): los días salen del PDF; el nombre se puede cambiar. */
+function StatementCardForm({ statement, store, onCreated }: StatementCardFormProps) {
+  const days = cardDaysFrom(statement.dates);
+  const [name, setName] = useState(`Visa Galicia ${statement.cards[0]?.last4 ?? ''}`.trim());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  async function create(): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      onCreated(await store.createCard({ name, ...days }));
+    } catch (e) {
+      setError(cardErrorMessage(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
-  return cards[0] ?? null;
+
+  return (
+    <form
+      className="new-category"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void create();
+      }}
+    >
+      <label className="field">
+        <span>Nombre de la tarjeta nueva</span>
+        <input
+          type="text"
+          value={name}
+          required
+          autoComplete="off"
+          disabled={busy}
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </label>
+      <p className="hint">
+        Cierra cerca del {days.closingDay} y vence cerca del {days.dueDay}, según el resumen.
+      </p>
+      {error !== null && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <button type="submit" disabled={busy}>
+        Crear tarjeta
+      </button>
+    </form>
+  );
 }
 
 interface CardStatementImportProps {
@@ -93,8 +163,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   const categoryById = useMemo(() => new Map(snapshot.categories.map((c) => [c.id, c])), [snapshot.categories]);
   const chargesCategory = expenseCategories.find((category) => category.name === CHARGES_CATEGORY.name) ?? null;
 
-  const card =
-    (cardChoice === null ? undefined : cards.find((item) => item.id === cardChoice)) ?? defaultCard(cards, snapshot);
+  const card = cardChoice === null ? defaultCard(statement, cards, snapshot) : (cards.find((item) => item.id === cardChoice) ?? null);
   const period = card === null ? null : statementPeriodOf(card, statement.dates.closing);
 
   const datesPlan = useMemo(() => {
@@ -111,10 +180,63 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
     [statement, datesPlan, period, snapshot.transactions, snapshot.importRows],
   );
 
-  if (card === null || period === null || datesPlan === null || classified === null) {
+  const last4 = statement.cards.map((item) => item.last4).join(', ');
+  const cardField = (
+    <>
+      {cards.length > 0 && (
+        <label className="field">
+          <span>Tarjeta de la app</span>
+          <select
+            value={card?.id ?? (cardChoice === NEW_CARD ? NEW_CARD : '')}
+            disabled={busy}
+            onChange={(event) => {
+              setCardChoice(event.target.value);
+              setChoices(new Map());
+              setStatus(null);
+              setError(null);
+            }}
+          >
+            {card === null && <option value="">Elegí una</option>}
+            {cards.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+            <option value={NEW_CARD}>➕ Nueva tarjeta…</option>
+          </select>
+        </label>
+      )}
+      {(cards.length === 0 || cardChoice === NEW_CARD) && (
+        <StatementCardForm
+          statement={statement}
+          store={store}
+          onCreated={(created) => {
+            setCardChoice(created.id);
+          }}
+        />
+      )}
+    </>
+  );
+
+  if (card === null) {
+    return (
+      <section className="backup-section import-summary" aria-label="Tarjeta del resumen">
+        <p>
+          Es el resumen de una tarjeta terminada en {last4}, que cierra el {formatDayLabel(statement.dates.closing)}.
+        </p>
+        <p className="hint">
+          {cards.length === 0
+            ? 'Todavía no tenés tarjetas en la app. Creala con los datos del resumen.'
+            : 'Todavía no importaste un resumen de esa tarjeta. Elegí a cuál corresponde o creá una nueva.'}
+        </p>
+        {cardField}
+      </section>
+    );
+  }
+  if (period === null || datesPlan === null || classified === null) {
     return (
       <p className="warning" role="alert">
-        Primero creá la tarjeta en Tarjetas: el resumen se importa a una tarjeta de la app.
+        No se pudo ubicar este resumen en la tarjeta.
       </p>
     );
   }
@@ -127,6 +249,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
     const chosen = choices.get(item.line.key);
     if (chosen !== undefined) return chosen.kind === 'none' ? undefined : chosen;
     if (item.purchase === null) return undefined;
+    // Si puede ser una compra que ya está, no se propone crearla otra vez (R5).
+    if (candidatesFor(item).length > 0) return undefined;
     const suggestion = suggestedCategoryId(item.line.reference, snapshot.transactions, snapshot.categories);
     return suggestion === null ? undefined : { kind: 'category', categoryId: suggestion };
   }
@@ -146,6 +270,12 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
       if (key !== line.key && (choice.kind === 'match' || choice.kind === 'cancel')) ids.add(choice.transactionId);
     }
     return ids;
+  }
+
+  /** Las compras que pueden ser esta línea. */
+  function candidatesFor(item: StatementPending): readonly Transaction[] {
+    if (item.plan !== null) return [item.plan];
+    return matchCardCandidates(item.line, plannedCard, activePeriod, snapshot.transactions, takenFor(item.line));
   }
 
   function choose(key: string, choice: Choice | null): void {
@@ -168,6 +298,11 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
 
   function buildDecisions(): CardStatementDecision[] {
     const decisions: CardStatementDecision[] = [];
+    // Las cuotas de una compra que ya está se marcan solas (decisión 6). Primero: una compra igual del mismo
+    // día se distingue porque esta cuota ya tiene la suya.
+    for (const auto of classified?.auto ?? []) {
+      decisions.push({ kind: 'match', line: auto.line, transactionId: auto.transactionId });
+    }
     for (const item of classified?.pending ?? []) {
       const choice = lineChoice(item);
       if (choice === undefined) continue;
@@ -196,10 +331,6 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
       const choice = chargeChoice(charge);
       if (choice?.kind === 'category') decisions.push({ kind: 'charge', charge, categoryId: choice.categoryId });
       else if (choice?.kind === 'ignore') decisions.push({ kind: 'ignore', item: charge });
-    }
-    // Las cuotas de una compra que ya está se marcan solas (decisión 6).
-    for (const auto of classified?.auto ?? []) {
-      decisions.push({ kind: 'match', line: auto.line, transactionId: auto.transactionId });
     }
     return decisions;
   }
@@ -271,6 +402,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   const pending = classified.pending;
   const done = pending.length === 0 && classified.charges.length === 0 && classified.auto.length === 0;
   const consumos = statement.lines.length;
+  const older = classified.auto.filter((item) => item.extends === true).length;
+  const same = classified.auto.length - older;
 
   return (
     <>
@@ -285,27 +418,11 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
           </p>
         )}
         <p className="hint">
-          Tarjeta terminada en {statement.cards.map((item) => item.last4).join(', ')}. Total a pagar:{' '}
+          Tarjeta terminada en {last4}. Total a pagar:{' '}
           {signedMoney(statement.total.ars, 'ARS')}
           {statement.total.usd !== 0 && ` y ${signedMoney(statement.total.usd, 'USD')}`}.
         </p>
-        <label className="field">
-          <span>Tarjeta de la app</span>
-          <select
-            value={activeCard.id}
-            disabled={busy}
-            onChange={(event) => {
-              setCardChoice(event.target.value);
-              setChoices(new Map());
-            }}
-          >
-            {cards.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {cardField}
         {Math.abs(period.daysOff) > PERIOD_WARNING_DAYS && (
           <p className="warning">
             El cierre del PDF está a {plural(Math.abs(period.daysOff), 'día', 'días')} del que espera la app para esta
@@ -314,8 +431,10 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
         )}
         <p className="hint">
           Va al resumen de {formatMonthLabel(activePeriod)} de {activeCard.name}.
-          {classified.auto.length > 0 &&
-            ` ${plural(classified.auto.length, 'cuota de una compra que ya tenés', 'cuotas de compras que ya tenés')}: se ${classified.auto.length === 1 ? 'marca' : 'marcan'} sola${classified.auto.length === 1 ? '' : 's'} al guardar.`}
+          {same > 0 &&
+            ` ${plural(same, 'cuota de una compra que ya tenés', 'cuotas de compras que ya tenés')}: se ${same === 1 ? 'marca' : 'marcan'} sola${same === 1 ? '' : 's'} al guardar.`}
+          {older > 0 &&
+            ` ${plural(older, 'cuota más vieja', 'cuotas más viejas')} de compras que ya tenés: se ${older === 1 ? 'suma' : 'suman'} a la misma compra al guardar, sin duplicarla.`}
           {classified.processed.length > 0 && ` ${plural(classified.processed.length, 'ya procesada', 'ya procesadas')}.`}
         </p>
         <label className="statement-toggle">
@@ -400,9 +519,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                 {group.items.map((item) => {
                   const { line, plan, purchase, outOfPeriod } = item;
                   const choice = lineChoice(item);
-                  const taken = takenFor(line);
-                  const candidates = plan === null ? matchCardCandidates(line, activeCard.id, snapshot.transactions, taken) : [plan];
-                  const cancels = cancelCandidates(line, plannedCard, snapshot.transactions, activePeriod, taken);
+                  const candidates = candidatesFor(item);
+                  const cancels = cancelCandidates(line, plannedCard, snapshot.transactions, activePeriod, takenFor(line));
                   return (
                     <li key={line.key} className="import-row">
                       <div className="import-row-head">
@@ -423,6 +541,9 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                           <p>
                             {plan === null ? '¿Es esta?' : 'La compra:'} {txLabel(tx)}
                           </p>
+                          {installmentLink(line, plannedCard, tx, activePeriod) === 'extends' && (
+                            <p className="hint">Es de un resumen más nuevo: se le suma esta cuota.</p>
+                          )}
                           <button
                             type="button"
                             className="chip"
@@ -436,6 +557,12 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                           </button>
                         </div>
                       ))}
+
+                      {plan === null && candidates.length > 0 && choice?.kind === 'category' && (
+                        <p className="warning" role="alert">
+                          Se va a cargar como otra compra. Si es la misma, tocá «Ya lo cargué»: si no, queda dos veces.
+                        </p>
+                      )}
 
                       {cancels.map((tx) => (
                         <div key={tx.id} className="import-match">
@@ -459,22 +586,17 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
 
                       <div className="import-row-actions">
                         {purchase !== null ? (
-                          <select
-                            aria-label={`Categoría de ${line.reference}`}
+                          <CategorySelect
+                            label={`Categoría de ${line.reference}`}
                             value={choice?.kind === 'category' ? choice.categoryId : ''}
+                            categories={expenseCategories}
+                            kind="expense"
+                            store={store}
                             disabled={busy}
-                            onChange={(event) => {
-                              const categoryId = event.target.value;
+                            onChange={(categoryId) => {
                               choose(line.key, categoryId === '' ? { kind: 'none' } : { kind: 'category', categoryId });
                             }}
-                          >
-                            <option value="">Categoría…</option>
-                            {expenseCategories.map((category) => (
-                              <option key={category.id} value={category.id}>
-                                {categoryLabel(category)}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         ) : (
                           <span />
                         )}
@@ -528,22 +650,17 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                     {charge.credit ? (
                       <span />
                     ) : (
-                      <select
-                        aria-label={`Categoría de ${charge.label}`}
+                      <CategorySelect
+                        label={`Categoría de ${charge.label}`}
                         value={choice?.kind === 'category' ? choice.categoryId : ''}
+                        categories={expenseCategories}
+                        kind="expense"
+                        store={store}
                         disabled={busy}
-                        onChange={(event) => {
-                          const categoryId = event.target.value;
+                        onChange={(categoryId) => {
                           choose(charge.key, categoryId === '' ? { kind: 'none' } : { kind: 'category', categoryId });
                         }}
-                      >
-                        <option value="">Categoría…</option>
-                        {expenseCategories.map((category) => (
-                          <option key={category.id} value={category.id}>
-                            {categoryLabel(category)}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     )}
                     <button
                       type="button"
