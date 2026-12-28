@@ -13,6 +13,7 @@ import {
   installmentLink,
   matchCardCandidates,
   planStatementDates,
+  redateImported,
   shiftMonth,
   statementPeriodOf,
   suggestedCategoryId,
@@ -179,12 +180,20 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
     return planStatementDates(card, period.period, statement.dates, snapshot.cardPayments, statement.minimumPayment, snapshot.transactions, snapshot.importRows);
   }, [card, period, applyDates, statement.dates, statement.minimumPayment, snapshot.cardPayments, snapshot.transactions, snapshot.importRows]);
 
+  /** Los movimientos como quedan con las fechas del PDF, igual que al guardar. */
+  const transactions = useMemo(() => {
+    if (card === null || datesPlan === null) return snapshot.transactions;
+    const changed = redateImported(card, datesPlan.card, snapshot.transactions, snapshot.importRows);
+    const byId = new Map(changed.map((tx) => [tx.id, tx]));
+    return changed.length === 0 ? snapshot.transactions : snapshot.transactions.map((tx) => byId.get(tx.id) ?? tx);
+  }, [card, datesPlan, snapshot.transactions, snapshot.importRows]);
+
   const classified = useMemo(
     () =>
       datesPlan === null || period === null
         ? null
-        : classifyStatement(statement, datesPlan.card, period.period, snapshot.transactions, snapshot.importRows),
-    [statement, datesPlan, period, snapshot.transactions, snapshot.importRows],
+        : classifyStatement(statement, datesPlan.card, period.period, transactions, snapshot.importRows),
+    [statement, datesPlan, period, transactions, snapshot.importRows],
   );
 
   const last4 = statement.cards.map((item) => item.last4).join(', ');
@@ -244,7 +253,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
     </>
   );
 
-  if (card === null || creatingCard) {
+  if (card === null) {
     return (
       <section className="backup-section import-summary" aria-label="Tarjeta del resumen">
         <p>
@@ -305,7 +314,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   /** Las compras que pueden ser esta línea. */
   function candidatesFor(item: StatementPending): readonly Transaction[] {
     if (item.plan !== null) return [item.plan];
-    return matchCardCandidates(item.line, plannedCard, activePeriod, snapshot.transactions, takenFor(item.line));
+    return matchCardCandidates(item.line, plannedCard, activePeriod, transactions, takenFor(item.line));
   }
 
   function choose(key: string, choice: Choice | null): void {
@@ -367,7 +376,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
 
   const decisions = buildDecisions();
   const datesToApply = applyDates ? datesPlan.applied : [];
-  const canSave = decisions.length > 0 || datesToApply.length > 0;
+  // Con "Nueva tarjeta" abierta no se guarda: todavía no se sabe en cuál.
+  const canSave = !creatingCard && (decisions.length > 0 || datesToApply.length > 0);
 
   async function run(task: () => Promise<string>, onError: (e: unknown) => string): Promise<void> {
     if (runningRef.current) return;
@@ -393,7 +403,8 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
         dates: datesToApply,
         decisions,
       });
-      setChoices(new Map());
+      // Lo que se dejó sin categoría a propósito sigue así: la sugerencia no vuelve sola.
+      setChoices((current) => new Map([...current].filter(([, choice]) => choice.kind === 'none')));
       setCardChoice(activeCard.id);
       return `Guardado: ${plural(result.rows, 'línea', 'líneas')}, ${plural(result.created, 'movimiento nuevo', 'movimientos nuevos')}.`;
     }, cardStatementBatchErrorMessage);
@@ -407,6 +418,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
   }
 
   function unmark(markId: string): void {
+    setCardChoice(activeCard.id);
     void run(async () => {
       await store.unmarkImportRow(markId);
       return 'La línea volvió a pendientes.';
@@ -551,7 +563,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                   const { line, plan, purchase, outOfPeriod } = item;
                   const choice = lineChoice(item);
                   const candidates = candidatesFor(item);
-                  const cancels = cancelCandidates(line, plannedCard, snapshot.transactions, activePeriod, takenFor(line));
+                  const cancels = cancelCandidates(line, plannedCard, transactions, activePeriod, takenFor(line));
                   return (
                     <li key={line.key} className="import-row">
                       <div className="import-row-head">
@@ -624,6 +636,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                             kind="expense"
                             store={store}
                             disabled={busy}
+                            decided={choice !== undefined && choice.kind !== 'category'}
                             onChange={(categoryId) => {
                               choose(line.key, categoryId === '' ? { kind: 'none' } : { kind: 'category', categoryId });
                             }}
@@ -688,6 +701,7 @@ export function CardStatementImport({ statement, snapshot, store }: CardStatemen
                         kind="expense"
                         store={store}
                         disabled={busy}
+                        decided={choice !== undefined && choice.kind !== 'category'}
                         onChange={(categoryId) => {
                           choose(charge.key, categoryId === '' ? { kind: 'none' } : { kind: 'category', categoryId });
                         }}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { VaultStore } from '../app';
 import type { Category, CategoryKind } from '../domain';
 import { categoryErrorMessage } from './error-messages';
@@ -16,12 +16,14 @@ interface CategorySelectProps {
   readonly kind: CategoryKind;
   readonly store: VaultStore;
   readonly disabled: boolean;
+  /** La fila ya tiene otra decisión ("Ya lo cargué", "Ignorar"…): el formulario se cierra y no la pisa. */
+  readonly decided: boolean;
   /** El id elegido (o el de la categoría recién creada); vacío si se deja sin categoría. */
   readonly onChange: (categoryId: string) => void;
 }
 
 /** El selector de categoría de los importadores, con "Nueva categoría…" (R5): se crea y queda elegida ahí. */
-export function CategorySelect({ label, value, categories, kind, store, disabled, onChange }: CategorySelectProps) {
+export function CategorySelect({ label, value, categories, kind, store, disabled, decided, onChange }: CategorySelectProps) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [icon, setIcon] = useState('');
@@ -30,6 +32,10 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
   const busyRef = useRef(false);
   /** La categoría que tenía la fila antes de abrir "Nueva categoría…": vuelve al cancelar. */
   const previousRef = useRef('');
+  const decidedRef = useRef(decided);
+  useEffect(() => {
+    decidedRef.current = decided;
+  }, [decided]);
 
   function close(): void {
     setCreating(false);
@@ -37,6 +43,8 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
     setIcon('');
     setError(null);
   }
+
+  if (creating && decided && !busy) close();
 
   function cancel(): void {
     close();
@@ -50,7 +58,7 @@ export function CategorySelect({ label, value, categories, kind, store, disabled
     setError(null);
     try {
       const created = await store.createCategory({ name, icon: icon.trim() === '' ? DEFAULT_CATEGORY_ICON : icon, kind });
-      onChange(created.id);
+      if (!decidedRef.current) onChange(created.id);
       close();
     } catch (e) {
       setError(categoryErrorMessage(e));

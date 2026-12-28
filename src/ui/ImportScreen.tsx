@@ -615,6 +615,7 @@ export function ImportScreen({ snapshot, store, hidden }: ImportScreenProps) {
                                 kind={row.direction === 'out' ? 'expense' : 'income'}
                                 store={store}
                                 disabled={busy}
+                                decided={choice !== undefined && choice.kind !== 'category'}
                                 onChange={(categoryId) => {
                                   choose(row, categoryId === '' ? null : { kind: 'category', categoryId });
                                 }}

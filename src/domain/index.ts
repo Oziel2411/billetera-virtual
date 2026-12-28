@@ -190,6 +190,7 @@ export {
   planTransactionFor,
   purchaseFor,
   statementPeriodOf,
+  redateImported,
   shrinkPurchase,
   suggestedCategoryId,
   takenTransactionIds,

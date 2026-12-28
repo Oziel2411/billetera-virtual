@@ -19,7 +19,8 @@
    puede quedar dos veces.
 
 7. **Fechas en cualquier orden.** El "próximo cierre" de un PDF es una estimación: no pisa las fechas del resumen
-   siguiente si ya se importó.
+   siguiente si ya las tiene o si ya tiene compras importadas. Si un cierre se corrige, "lo que falta" y los cargos
+   que tenían la fecha del cierre viejo toman la nueva, y siguen en su mes (`redateImported`).
 
 ## Límites
 - Solo el resumen de la Visa de Galicia.

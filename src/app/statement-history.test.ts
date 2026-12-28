@@ -7,6 +7,7 @@ import {
   matchCardCandidates,
   parseGaliciaVisa,
   planStatementDates,
+  redateImported,
   statementPeriodOf,
   statementTotals,
   takenTransactionIds,
@@ -77,12 +78,14 @@ async function importAt(store: VaultStore, cardId: string, statement: GaliciaSta
   const period = statementPeriodOf(card, statement.dates.closing)?.period as YearMonth;
   const dates = planStatementDates(card, period, statement.dates, s.cardPayments, statement.minimumPayment, s.transactions, s.importRows);
   expect(dates.skipped).toStrictEqual([]);
-  const classified = classifyStatement(statement, dates.card, period, s.transactions, s.importRows);
+  const moved = new Map(redateImported(card, dates.card, s.transactions, s.importRows).map((tx) => [tx.id, tx]));
+  const transactions = s.transactions.map((tx) => moved.get(tx.id) ?? tx);
+  const classified = classifyStatement(statement, dates.card, period, transactions, s.importRows);
   const decisions: CardStatementDecision[] = classified.auto.map(({ line, transactionId }) => ({ kind: 'match', line, transactionId }));
   const used = new Set(classified.auto.map((item) => item.transactionId));
   for (const { line, purchase } of classified.pending) {
     const taken = new Set([...takenTransactionIds(s.importRows, line), ...used]);
-    const match = matchCardCandidates(line, dates.card, period, s.transactions, taken)[0];
+    const match = matchCardCandidates(line, dates.card, period, transactions, taken)[0];
     if (match !== undefined) {
       used.add(match.id);
       decisions.push({ kind: 'match', line, transactionId: match.id });
@@ -178,6 +181,72 @@ describe('resúmenes viejos, en cualquier orden', () => {
         expect(store.getSnapshot().transactions).toHaveLength(8);
       }
     }
+  });
+
+  it('con resúmenes salteados, la estimación de un PDF viejo no pisa el cierre real', async () => {
+    const wrongNext = ['31-Ago-26', '30-Oct-26', '27-Nov-26', '24-Dic-26'];
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    // Agosto estima septiembre; julio, que no está en DATES, estima agosto.
+    for (const index of [3, 0]) await importAt(store, card.id, statementAt(index, { wrongNext: ['02-Oct-26', ...wrongNext.slice(1)] }));
+    const july = parseGaliciaVisa(
+      statementItems({
+        consumos: [cuota('HELADERA INVENTADA', '05-06-26', 2, 12, 40_000_00, '99')],
+        dates: ['25-Jun-26', '07-Jul-26', '30-Jul-26', '10-Ago-26', '31-Ago-26', '11-Sep-26'],
+        charges: [],
+        consolidated: [],
+        minimum: null,
+      }),
+    );
+    expect(await importAt(store, card.id, july)).toStrictEqual({ created: 0, pending: 0 });
+    const saved = store.getSnapshot().cards[0];
+    expect(saved?.overrides.find((item) => item.period === '2026-08')).toMatchObject({ closing: '2026-08-27', due: '2026-09-08' });
+    expect(totals(store, card.id, ['2026-07' as YearMonth, PERIODS[0] as YearMonth, PERIODS[3] as YearMonth])).toStrictEqual([
+      july.total.ars,
+      statementAt(0).total.ars,
+      statementAt(3).total.ars,
+    ]);
+  });
+
+  it('un resumen cargado sin actualizar las fechas no se mueve de mes cuando el siguiente corrige el cierre', async () => {
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    const august = statementAt(0);
+    const line = august.lines.find((item) => item.reference === 'HELADERA INVENTADA');
+    if (line === undefined) throw new Error('Falta un dato del fixture.');
+    await store.importCardStatement({
+      cardId: card.id,
+      period: PERIODS[0] as YearMonth,
+      dates: [],
+      decisions: [{ kind: 'create', line, categoryId }],
+    });
+    expect(store.getSnapshot().transactions[0]?.date).toBe('2026-08-28');
+    await importAt(store, card.id, statementAt(1));
+    expect(store.getSnapshot().transactions.find((item) => item.note.includes('HELADERA'))?.date).toBe('2026-08-27');
+    expect(totals(store, card.id, PERIODS.slice(0, 2))).toStrictEqual([line.amountMinor, statementAt(1).total.ars]);
+  });
+
+  it('dos cuotas de la misma compra en un resumen: la segunda se ofrece como esa compra, no como otra', async () => {
+    const store = new VaultStore(new MemoryAdapter(), key);
+    await store.load();
+    const card = await store.createCard({ name: 'Visa', closingDay: 28, dueDay: 9 });
+    const at = (index: number, numbers: readonly number[]): GaliciaStatement =>
+      parseGaliciaVisa(
+        statementItems({
+          consumos: numbers.map((number) => cuota('TIENDA EJEMPLO', '10-08-26', number, 3, 5_000_00, String(number))),
+          dates: DATES[index] ?? [],
+          charges: [],
+          consolidated: [],
+          minimum: null,
+        }),
+      );
+    await importAt(store, card.id, at(0, [1]));
+    const s = store.getSnapshot();
+    const result = classifyStatement(at(1, [2, 3]), s.cards[0] as Card, PERIODS[1] as YearMonth, s.transactions, s.importRows);
+    expect(result.auto).toHaveLength(1);
+    expect(result.pending.map((item) => [item.plan?.id, item.purchase])).toStrictEqual([[s.transactions[0]?.id, null]]);
   });
 
   it('"Volver a pendientes" deshace la cuota que sumó "Ya lo cargué"', async () => {

@@ -984,8 +984,12 @@ export class VaultStore {
       const replacedMarks = new Map<string, ImportRow>();
       /** Movimientos vinculados en este lote. */
       const linkedInBatch = new Set<string>();
-      /** Compras en cuotas a las que este resumen les suma cuotas más viejas (R5). */
+      /** Compras que cambian: las que siguen a un cierre corregido, y a las que se les suman cuotas viejas (R5). */
       const extended = new Map<string, Transaction>();
+      for (const tx of domain.redateImported(original, card, s.transactions, s.importRows)) {
+        extended.set(tx.id, tx);
+        txById.set(tx.id, tx);
+      }
       let rowCount = 0;
 
       const claim = (key: string): void => {

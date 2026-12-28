@@ -73,23 +73,14 @@ function alreadyThere(card: Card, item: StatementDates): boolean {
   return MINIMUM_PAYMENT_KEYS.every((key) => item[key] === undefined || saved?.[key] === item[key]);
 }
 
-/** El resumen `period` tiene las fechas de su propio PDF: guardó su pago mínimo, o las fechas del que le sigue. */
-function hasOwnDates(card: Card, period: YearMonth): boolean {
-  const after = shiftMonth(period, 1);
-  return card.overrides.some(
-    (item) =>
-      (item.period === period && MINIMUM_PAYMENT_KEYS.some((key) => item[key] !== undefined)) || item.period === after,
-  );
-}
-
 /**
  * Las fechas del PDF como correcciones del resumen anterior (`period` − 1, R4b), de `period` y del
  * siguiente (decisión 11), en ese orden: así los cierres quedan crecientes. El pago mínimo va con
  * `period`. Una que no se puede aplicar (el resumen tiene pagos, o rompe las reglas de F4) se saltea
  * y se informa; con ella, también su pago mínimo.
  *
- * El "próximo cierre" es una estimación del banco: no pisa las fechas del resumen siguiente si ya se
- * importó (R5). Con resúmenes en cualquier orden, movería de mes lo que ya estaba.
+ * El "próximo cierre" es una estimación del banco: no pisa las fechas que el resumen siguiente ya tiene, ni
+ * las de uno con compras importadas (R5). Con resúmenes en cualquier orden, movería de mes lo que ya estaba.
  */
 export function planStatementDates(
   card: Card,
@@ -118,7 +109,11 @@ export function planStatementDates(
   if (next !== null) wanted.push({ period: next, closing: dates.nextClosing, due: dates.nextDue });
   for (const item of wanted) {
     if (alreadyThere(current, item)) continue;
-    if (item.period === next && hasOwnDates(card, next)) continue;
+    if (item.period === next) {
+      const before = current;
+      const known = card.overrides.some((override) => override.period === next || override.period === shiftMonth(next, 1));
+      if (known || imported.some((tx) => statementFor(before, tx.date) === next)) continue;
+    }
     try {
       const updated = setStatementDates(current, item.period, item.closing, item.due, payments, item);
       if (item.period === next) {
@@ -136,6 +131,35 @@ export function planStatementDates(
     }
   }
   return { card: current, applied, skipped };
+}
+
+/**
+ * Al cambiar un cierre (R5): "lo que falta" y los cargos importados llevan la fecha del cierre de su
+ * resumen. Los que con el cierre nuevo pasarían a otro mes toman esa fecha nueva: siguen en el suyo.
+ * Devuelve solo los que cambian.
+ */
+export function redateImported(
+  before: Card,
+  after: Card,
+  transactions: readonly Transaction[],
+  importRows: readonly ImportRow[],
+): Transaction[] {
+  if (before === after) return [];
+  const atClosing = new Set<string>();
+  for (const mark of importRows) {
+    if (!isStatementMark(mark) || mark.decision !== 'imported' || !isLinked(mark)) continue;
+    const parts = lineKeyParts(mark.key);
+    if (parts === null || (parts.count > 1 && parts.number > 1)) atClosing.add(mark.transactionId);
+  }
+  const changed: Transaction[] = [];
+  for (const tx of transactions) {
+    if (tx.source.kind !== 'card' || tx.source.cardId !== after.id || !atClosing.has(tx.id)) continue;
+    const period = statementFor(before, tx.date);
+    if (period === null || closingOf(before, period) !== tx.date || statementFor(after, tx.date) === period) continue;
+    const date = closingOf(after, period);
+    if (date !== null) changed.push({ ...tx, date });
+  }
+  return changed;
 }
 
 /** Recorta una nota al largo máximo, por puntos de código. */
@@ -572,7 +596,9 @@ export function classifyStatement(
   }
   // Después de repartir las que se marcan solas: una compra que ya tomó otra línea no es de esta.
   for (const line of unresolved) {
-    const plan = planTransactionFor(line, importRows, transactions, autoTaken);
+    const sameNumber = auto.filter((item) => item.line.installment?.number === line.installment?.number);
+    const excluded = new Set(sameNumber.map((item) => item.transactionId));
+    const plan = planTransactionFor(line, importRows, transactions, excluded);
     const purchase = plan === null ? purchaseFor(line, card, period) : null;
     const first = purchase === null ? null : statementFor(card, purchase.date);
     pending.push({ line, plan, purchase, outOfPeriod: first !== null && first !== period ? first : null });
