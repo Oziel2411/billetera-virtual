@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { VaultSnapshot, VaultStore } from '../app';
 import {
   createSearch,
   filterTransactions,
   formatMonthLabel,
-  isFilterActive,
   monthOf,
   paidPeriodsOf,
   searchHistory,
@@ -12,16 +12,21 @@ import {
   todayIn,
 } from '../domain';
 import type { CategoryKind, HistoryFilter, SearchResult, SourceKey, Transaction, YearMonth } from '../domain';
+import { transactionErrorMessage } from './error-messages';
+import { deletedMessage, deleteQuestion, filterSummary } from './history-text';
 import { Icon } from './icons';
-import { DayBlock, MonthList, useLookups, useRowDelete } from './MonthList';
+import { categoryName, DayBlock, MonthList, useLookups } from './MonthList';
 import { QuickEntry } from './QuickEntry';
 
 /** Cuántos resultados de búsqueda se muestran como máximo. */
 const SEARCH_LIMIT = 200;
 
+/** "Sí" ignora los toques este rato: al enfocar "No" la página puede bajar y dejar "Sí" bajo el dedo. */
+const CONFIRM_GUARD_MS = 500;
+
 interface HistoryScreenProps {
   readonly snapshot: VaultSnapshot;
-  /** `null` en modo consulta (F8b): sin editor, sin Editar y sin Borrar. */
+  /** `null` en modo consulta (F8b): las filas no abren el editor, así que tampoco se borra. */
   readonly store: VaultStore | null;
   /** El mes en que abre. Por defecto, el de hoy; en la consulta, el del backup (F8b, decisión 6). */
   readonly initialMonth?: YearMonth;
@@ -49,6 +54,115 @@ function joinMonths(periods: readonly YearMonth[]): string {
   return `${labels.slice(0, -1).join(', ')} y ${labels[labels.length - 1] ?? ''}`;
 }
 
+/** El borrado en dos pasos del movimiento que se está editando, con la guardia contra el doble toque. */
+function useTransactionDelete(store: VaultStore | null) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const deletingRef = useRef(false);
+
+  async function remove(id: string, onDeleted: () => void): Promise<void> {
+    if (store === null || deletingRef.current) return;
+    deletingRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await store.deleteTransaction(id);
+      // Sin esperas en el medio: cerrar el editor y sacar `busy` caen en el mismo render.
+      onDeleted();
+    } catch (e) {
+      setError(transactionErrorMessage(e, 'delete'));
+    } finally {
+      setConfirming(false);
+      deletingRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  return {
+    confirming,
+    busy,
+    error,
+    ask: () => {
+      setConfirming(true);
+      setError(null);
+    },
+    cancel: () => {
+      setConfirming(false);
+    },
+    reset: () => {
+      setConfirming(false);
+      setError(null);
+    },
+    remove,
+  };
+}
+
+interface DeleteZoneProps {
+  readonly transaction: Transaction;
+  readonly deleting: ReturnType<typeof useTransactionDelete>;
+  readonly onDeleted: () => void;
+}
+
+/** Borrar, debajo del editor. La pregunta ocupa el lugar del botón: un doble toque no cae sobre "Sí". */
+function DeleteZone({ transaction, deleting, onDeleted }: DeleteZoneProps) {
+  const askRef = useRef<HTMLButtonElement>(null);
+  const noRef = useRef<HTMLButtonElement>(null);
+  const askedAt = useRef(0);
+
+  // Si falla, "Sí" ya se desmontó y el foco caería al body.
+  useEffect(() => {
+    if (deleting.error !== null) askRef.current?.focus();
+  }, [deleting.error]);
+
+  // El foco sigue a los botones: para lectores de pantalla y para que entren en pantalla.
+  function ask(): void {
+    askedAt.current = performance.now();
+    flushSync(deleting.ask);
+    noRef.current?.focus();
+  }
+
+  function cancel(): void {
+    flushSync(deleting.cancel);
+    askRef.current?.focus();
+  }
+
+  return (
+    <div className="delete-zone">
+      {deleting.confirming ? (
+        <div className="delete-confirm" role="group" aria-label="Confirmar el borrado">
+          <p className="delete-question">{deleteQuestion(transaction)}</p>
+          <div className="delete-actions">
+            <button ref={noRef} type="button" className="secondary" disabled={deleting.busy} onClick={cancel}>
+              No
+            </button>
+            <button
+              type="button"
+              className="secondary danger"
+              disabled={deleting.busy}
+              onClick={() => {
+                if (performance.now() - askedAt.current < CONFIRM_GUARD_MS) return;
+                void deleting.remove(transaction.id, onDeleted);
+              }}
+            >
+              Sí
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button ref={askRef} type="button" className="secondary danger" onClick={ask}>
+          Borrar movimiento
+        </button>
+      )}
+      {deleting.error !== null && (
+        <p className="error" role="alert">
+          {deleting.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenProps) {
   const [month, setMonth] = useState<YearMonth>(() => initialMonth ?? monthOf(todayIn(new Date())));
   const [query, setQuery] = useState('');
@@ -56,9 +170,12 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
   const [sourceKey, setSourceKey] = useState<SourceKey | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const scrollRef = useRef(0);
+  // Acá y no en la vista de lista: así sobrevive a abrir y cerrar el editor.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<number | null>(null);
   const lookups = useLookups(snapshot);
-  const deleting = useRowDelete(store);
+  const deleting = useTransactionDelete(store);
 
   // Lo archivado entra en los filtros solo si tiene movimientos.
   const used = useMemo(() => {
@@ -131,16 +248,28 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
 
   const editing: Transaction | null =
     editingId === null ? null : (snapshot.transactions.find((tx) => tx.id === editingId) ?? null);
-  // Se estaba editando y el movimiento ya no está (por ejemplo, después de un restore).
-  const lost = editingId !== null && editing === null;
-  // En modo consulta no hay editor ni borrado: las filas van sin botones.
-  const rowDelete = store === null ? null : deleting;
+  // Se estaba editando y el movimiento ya no está (por ejemplo, después de un restore). Al borrar, sale
+  // del snapshot antes de que se cierre el editor: sin mirar `busy`, el aviso se anunciaría igual.
+  const lost = editingId !== null && editing === null && !deleting.busy;
+  const today = todayIn(new Date());
+  // En modo consulta no hay editor: las filas no se tocan.
   const onEdit = store === null ? null : openEditor;
+
+  // Al cerrar el editor, el scroll vuelve recién con la lista en el DOM: después de un `await`, React puede
+  // dibujarla más tarde que el próximo frame y el scroll se recortaría contra el alto del editor.
+  useLayoutEffect(() => {
+    if (editingId !== null || scrollRef.current === null) return;
+    window.scrollTo(0, scrollRef.current);
+    scrollRef.current = null;
+  }, [editingId]);
 
   function touch(): void {
     setStatus(null);
-    deleting.reset();
-    if (lost) setEditingId(null);
+    if (lost) {
+      // Escribiendo o filtrando no tiene que saltar el scroll.
+      scrollRef.current = null;
+      setEditingId(null);
+    }
   }
 
   function openEditor(tx: Transaction): void {
@@ -154,10 +283,6 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
   function closeEditor(message: string | null): void {
     setEditingId(null);
     setStatus(message);
-    const y = scrollRef.current;
-    requestAnimationFrame(() => {
-      window.scrollTo(0, y);
-    });
   }
 
   function chooseSource(value: string): void {
@@ -173,6 +298,19 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
     setSourceKey(null);
   }
 
+  function toggleFilters(): void {
+    if (filtersOpen) {
+      setFiltersOpen(false);
+      return;
+    }
+    // iOS solo abre el teclado si `focus()` corre dentro del toque. Sin `autoFocus` ni efecto: al volver
+    // del editor con el panel abierto, robaría el foco y abriría el teclado.
+    flushSync(() => {
+      setFiltersOpen(true);
+    });
+    searchRef.current?.focus();
+  }
+
   if (editing !== null && store !== null) {
     const paid = paidPeriodsOf(editing, snapshot.cards, snapshot.cardPayments);
     return (
@@ -181,6 +319,7 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
           <button
             type="button"
             className="secondary"
+            disabled={deleting.busy}
             onClick={() => {
               closeEditor(null);
             }}
@@ -208,101 +347,122 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
             },
           }}
         />
+        <DeleteZone
+          transaction={editing}
+          deleting={deleting}
+          onDeleted={() => {
+            closeEditor(deletedMessage(editing, categoryName(lookups, editing.categoryId)));
+          }}
+        />
       </main>
     );
   }
 
-  const active = search !== null || isFilterActive(filter);
+  const summary = filterSummary(query, filterLabel);
 
   return (
     <main className="history-screen">
       <h1 className="visually-hidden">Historial</h1>
       <div className="history-filters" role="search">
-        <input
-          type="search"
-          inputMode="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder="Buscar por nota o monto"
-          aria-label="Buscar por nota o monto"
-          value={query}
-          onChange={(event) => {
-            touch();
-            setQuery(event.target.value);
-          }}
-        />
-        <div className="filter-selects">
-          <label className="field">
-            <span className="hint">Categoría</span>
-            <select
-              value={categoryId ?? ''}
-              onChange={(event) => {
-                touch();
-                setCategoryId(event.target.value === '' ? null : event.target.value);
-              }}
-            >
-              <option value="">Todas</option>
-              {categoryGroups.map(
-                (group) =>
-                  group.options.length > 0 && (
-                    <optgroup key={group.kind} label={KIND_LABELS[group.kind]}>
-                      {group.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ),
-              )}
-            </select>
-          </label>
-          <label className="field">
-            <span className="hint">Medio de pago</span>
-            <select
-              value={sourceKey ?? ''}
-              onChange={(event) => {
-                chooseSource(event.target.value);
-              }}
-            >
-              <option value="">Todos</option>
-              {accountOptions.length > 0 && (
-                <optgroup label="Cuentas">
-                  {accountOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {cardOptions.length > 0 && (
-                <optgroup label="Tarjetas">
-                  {cardOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </label>
-        </div>
-        {active && (
-          <button type="button" className="secondary" onClick={clearAll}>
-            Limpiar
+        <div className="filter-bar">
+          <button
+            type="button"
+            className="filter-toggle"
+            aria-expanded={filtersOpen}
+            aria-controls="history-filter-panel"
+            onClick={toggleFilters}
+          >
+            {summary !== null && <span className="visually-hidden">Buscar o filtrar: </span>}
+            <span className={summary === null ? 'filter-text' : 'filter-text active'}>
+              {summary ?? 'Buscar o filtrar'}
+            </span>
+            <Icon name="search" />
           </button>
-        )}
+          {summary !== null && (
+            <button type="button" className="secondary" onClick={clearAll}>
+              Limpiar
+            </button>
+          )}
+        </div>
+        {/* Con `hidden` y no con un render condicional: el input no se desmonta. */}
+        <div id="history-filter-panel" className="filter-panel" hidden={!filtersOpen}>
+          <input
+            ref={searchRef}
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="Buscar por nota o monto"
+            aria-label="Buscar por nota o monto"
+            value={query}
+            onChange={(event) => {
+              touch();
+              setQuery(event.target.value);
+            }}
+          />
+          <div className="filter-selects">
+            <label className="field">
+              <span className="hint">Categoría</span>
+              <select
+                value={categoryId ?? ''}
+                onChange={(event) => {
+                  touch();
+                  setCategoryId(event.target.value === '' ? null : event.target.value);
+                }}
+              >
+                <option value="">Todas</option>
+                {categoryGroups.map(
+                  (group) =>
+                    group.options.length > 0 && (
+                      <optgroup key={group.kind} label={KIND_LABELS[group.kind]}>
+                        {group.options.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ),
+                )}
+              </select>
+            </label>
+            <label className="field">
+              <span className="hint">Medio de pago</span>
+              <select
+                value={sourceKey ?? ''}
+                onChange={(event) => {
+                  chooseSource(event.target.value);
+                }}
+              >
+                <option value="">Todos</option>
+                {accountOptions.length > 0 && (
+                  <optgroup label="Cuentas">
+                    {accountOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {cardOptions.length > 0 && (
+                  <optgroup label="Tarjetas">
+                    {cardOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
 
       <p className="status" aria-live="polite">
         {lost ? 'Ese movimiento ya no existe.' : status}
       </p>
-      {deleting.error !== null && (
-        <p className="error" role="alert">
-          {deleting.error}
-        </p>
-      )}
 
       {results === null ? (
         <MonthList
@@ -314,8 +474,8 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
           }}
           transactions={filtered}
           filterLabel={filterLabel}
+          today={today}
           lookups={lookups}
-          deleting={rowDelete}
           onEdit={onEdit}
         />
       ) : (
@@ -337,13 +497,14 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
             <div className="search-month" key={group.month}>
               <h2>{formatMonthLabel(group.month)}</h2>
               {group.days.map((day) => (
+                // Sin `total`: las filas de la búsqueda traen `thisMonth` vacío y saldría mal.
                 <DayBlock
                   key={day.date}
                   date={day.date}
+                  today={today}
                   rows={day.rows}
                   inSearch
                   lookups={lookups}
-                  deleting={rowDelete}
                   onEdit={onEdit}
                 />
               ))}

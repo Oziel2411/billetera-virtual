@@ -570,10 +570,20 @@ button:disabled,
 }
 
 .day h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
   margin: 1rem 0 0.25rem;
   font-size: 0.95rem;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+.day-total {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .day ul {
@@ -582,26 +592,67 @@ button:disabled,
   padding: 0;
 }
 
+.tx-item + .tx-item {
+  border-top: 1px solid var(--hairline);
+}
+
 .tx-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  column-gap: 0.75rem;
-  row-gap: 0.25rem;
+  column-gap: 0.875rem;
   align-items: center;
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--hairline);
+  padding: 0.6rem 0;
+  min-height: 3.75rem;
 }
 
-.tx-row > .icon-badge {
-  grid-column: 1;
-  grid-row: 1 / span 2;
+/* En la fila, el ícono va sin anillo ni fondo. */
+.tx-row .icon-badge {
+  width: 1.5rem;
+  height: 1.5rem;
+  background: none;
+  color: var(--text-secondary);
+}
+
+.tx-row .icon-badge::before {
+  content: none;
+}
+
+.tx-row .icon-badge .icon {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+
+/* La fila que abre el editor es un botón: se le saca el aspecto de botón. */
+.tx-open {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+}
+
+/* Sin elevarse; el fondo responde al toque. */
+@media (hover: hover) and (pointer: fine) {
+  .tx-open:not(:disabled):hover {
+    transform: none;
+    box-shadow: none;
+    background: var(--surface);
+  }
+}
+
+.tx-open:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+  background: var(--surface);
 }
 
 .tx-main {
   display: grid;
   min-width: 0;
-  grid-column: 2;
-  grid-row: 1 / span 2;
   overflow-wrap: break-word;
 }
 
@@ -614,8 +665,6 @@ button:disabled,
 }
 
 .tx-amount {
-  grid-column: 3;
-  grid-row: 1;
   justify-self: end;
   font-weight: 400;
   font-size: 1.05rem;
@@ -624,21 +673,6 @@ button:disabled,
 
 .tx-amount.income {
   color: var(--income);
-}
-
-.tx-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  grid-column: 3;
-  grid-row: 2;
-  justify-self: end;
-}
-
-.tx-actions.confirming {
-  grid-column: 1 / -1;
-  grid-row: 3;
-  justify-self: end;
 }
 
 /* F4a: tarjetas */
@@ -1245,8 +1279,87 @@ select optgroup {
   gap: 0.5rem;
 }
 
-.history-filters > button {
-  justify-self: start;
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.filter-toggle {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 3rem;
+  padding: 0 1.25rem;
+  background: var(--surface);
+  color: var(--text-secondary);
+  box-shadow: none;
+  font-weight: 400;
+}
+
+.filter-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-text.active {
+  color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter-toggle:not(:disabled):hover {
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.filter-toggle:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+}
+
+.filter-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+button.secondary.danger {
+  color: var(--error);
+  border-color: var(--error);
+}
+
+/* El alto reservado alcanza para la pregunta (hasta dos líneas) y los botones: la página no crece al tocar. */
+.delete-zone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--hairline);
+  min-height: calc(var(--touch) + 3rem + 1.5rem + 1px);
+}
+
+.delete-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.delete-question {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  min-height: var(--touch);
+}
+
+.delete-actions {
+  display: flex;
+  gap: 0.75rem;
 }
 
 .history-screen > .status {
@@ -1259,20 +1372,6 @@ select optgroup {
 
 .filter-note {
   margin: 0;
-}
-
-.tx-row.editable .tx-actions {
-  grid-column: 2 / -1;
-  grid-row: 3;
-  justify-self: end;
-}
-
-.tx-row.editable .tx-actions.confirming {
-  grid-column: 1 / -1;
-}
-
-.tx-row.editable .tx-actions button {
-  padding-inline: 0.9rem;
 }
 
 .search-results > .hint {

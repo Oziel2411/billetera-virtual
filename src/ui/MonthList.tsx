@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
-import type { VaultSnapshot, VaultStore } from '../app';
-import { formatDayLabel, formatMonthLabel, formatMoney, monthView, shiftMonth } from '../domain';
+import { useMemo } from 'react';
+import type { VaultSnapshot } from '../app';
+import { dayTotal, formatDayLabel, formatMonthLabel, formatMoney, monthView, shiftMonth } from '../domain';
 import type {
   Account,
   Card,
@@ -14,7 +14,7 @@ import type {
   Transaction,
   YearMonth,
 } from '../domain';
-import { transactionErrorMessage } from './error-messages';
+import { dayHeading, dayTotalText } from './history-text';
 import { describeInstallments } from './installments-text';
 import { CategoryIcon, Icon, IconBadge } from './icons';
 
@@ -40,60 +40,6 @@ export function useLookups(snapshot: VaultSnapshot): Lookups {
   );
   const cardById = useMemo(() => new Map(snapshot.cards.map((card) => [card.id, card])), [snapshot.cards]);
   return { categoryById, accountById, cardById };
-}
-
-/** El borrado en dos pasos, con la guardia contra el doble toque. */
-export interface RowDelete {
-  readonly confirmingId: string | null;
-  readonly busy: boolean;
-  readonly error: string | null;
-  readonly ask: (id: string) => void;
-  readonly cancel: () => void;
-  readonly remove: (id: string) => Promise<void>;
-  /** Cancela la confirmación pendiente y borra el error. */
-  readonly reset: () => void;
-}
-
-/** Con `store === null` (modo consulta) no hay qué borrar: `remove` no hace nada. */
-export function useRowDelete(store: VaultStore | null): RowDelete {
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const deletingRef = useRef(false);
-
-  async function remove(id: string): Promise<void> {
-    if (store === null || deletingRef.current) return;
-    deletingRef.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await store.deleteTransaction(id);
-    } catch (e) {
-      setError(transactionErrorMessage(e, 'delete'));
-    } finally {
-      setConfirmingId(null);
-      deletingRef.current = false;
-      setBusy(false);
-    }
-  }
-
-  return {
-    confirmingId,
-    busy,
-    error,
-    ask: (id) => {
-      setConfirmingId(id);
-      setError(null);
-    },
-    cancel: () => {
-      setConfirmingId(null);
-    },
-    remove,
-    reset: () => {
-      setConfirmingId(null);
-      setError(null);
-    },
-  };
 }
 
 function TotalsRow({ totals, currency }: { readonly totals: MonthTotals; readonly currency: Currency }) {
@@ -160,7 +106,7 @@ function chargeLabel(charge: Charge): string {
   return charge.count > 1 ? `cuota ${String(charge.number)}/${String(charge.count)}` : 'un pago';
 }
 
-function categoryName(lookups: Lookups, categoryId: string): string {
+export function categoryName(lookups: Lookups, categoryId: string): string {
   return lookups.categoryById.get(categoryId)?.name ?? 'Categoría desconocida';
 }
 
@@ -169,22 +115,21 @@ interface TxRowProps {
   /** En los resultados de búsqueda: sin "suma en". */
   readonly inSearch?: boolean;
   readonly lookups: Lookups;
-  /** `null` en modo consulta (F8b): la fila va sin Editar ni Borrar. */
-  readonly deleting: RowDelete | null;
+  /** `null` en modo consulta (F8b): la fila no abre nada. */
   readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
-/** Un movimiento, con Editar y Borrar (en dos pasos). En modo consulta, solo los datos. */
-export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRowProps) {
+/** Un movimiento. Tocarlo abre el editor, donde también se borra. En modo consulta, solo los datos. */
+export function TxRow({ row, inSearch = false, lookups, onEdit }: TxRowProps) {
   const tx = row.transaction;
   const category = lookups.categoryById.get(tx.categoryId);
   const isIncome = category?.kind === 'income';
   const line = installmentsLine(row, !inSearch);
-  const editable = deleting !== null && onEdit !== null;
-  return (
-    <li className={editable ? 'tx-row editable' : 'tx-row'}>
+  // Todo span: dentro de un botón solo va contenido de frase.
+  const content = (
+    <>
       <CategoryIcon icon={category?.icon ?? null} />
-      <div className="tx-main">
+      <span className="tx-main">
         <span className="tx-category">{categoryName(lookups, tx.categoryId)}</span>
         {tx.note !== '' && <span className="tx-note">{tx.note}</span>}
         <span className="hint">
@@ -196,48 +141,29 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
           {tx.creditId !== undefined && ' · Cuota de un crédito'}
         </span>
         {line !== null && <span className="tx-installments">{line}</span>}
-      </div>
+      </span>
       <span className={isIncome ? 'tx-amount income' : 'tx-amount'}>
         {isIncome ? '+' : ''}
         {money(tx.amountMinor, tx.currency)}
       </span>
-      {deleting === null || onEdit === null ? null : deleting.confirmingId === tx.id ? (
-        <div className="tx-actions confirming">
-          <span>
-            {row.charges.length > 1
-              ? `¿Borrar? Se borran las ${String(row.charges.length)} cuotas`
-              : tx.creditId !== undefined
-                ? '¿Borrar? La cuota vuelve a quedar sin pagar'
-                : '¿Borrar?'}
-          </span>
-          <button type="button" disabled={deleting.busy} onClick={() => void deleting.remove(tx.id)}>
-            Sí
-          </button>
-          <button type="button" className="secondary" disabled={deleting.busy} onClick={deleting.cancel}>
-            No
-          </button>
-        </div>
+    </>
+  );
+  return (
+    <li className="tx-item">
+      {onEdit === null ? (
+        // Sin botón deshabilitado: atenuaría la fila.
+        <div className="tx-row">{content}</div>
       ) : (
-        <div className="tx-actions">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              onEdit(tx);
-            }}
-          >
-            Editar
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              deleting.ask(tx.id);
-            }}
-          >
-            Borrar
-          </button>
-        </div>
+        <button
+          type="button"
+          className="tx-row tx-open"
+          onClick={() => {
+            onEdit(tx);
+          }}
+        >
+          <span className="visually-hidden">Editar: </span>
+          {content}
+        </button>
       )}
     </li>
   );
@@ -245,27 +171,30 @@ export function TxRow({ row, inSearch = false, lookups, deleting, onEdit }: TxRo
 
 interface DayBlockProps {
   readonly date: LocalDate;
+  readonly today: LocalDate;
   readonly rows: readonly MonthRow[];
+  /** Los gastos del día, ya formateados; sin esto, el encabezado va solo con la fecha. */
+  readonly total?: string | null;
   readonly inSearch?: boolean;
   readonly lookups: Lookups;
-  readonly deleting: RowDelete | null;
   readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
-export function DayBlock({ date, rows, inSearch = false, lookups, deleting, onEdit }: DayBlockProps) {
+export function DayBlock({ date, today, rows, total, inSearch = false, lookups, onEdit }: DayBlockProps) {
   return (
     <div className="day">
-      <h3>{formatDayLabel(date)}</h3>
+      <h3>
+        <span>{dayHeading(date, today)}</span>
+        {total !== null && total !== undefined && (
+          <span className="day-total">
+            <span className="visually-hidden">Gastos: </span>
+            {total}
+          </span>
+        )}
+      </h3>
       <ul>
         {rows.map((row) => (
-          <TxRow
-            key={row.transaction.id}
-            row={row}
-            inSearch={inSearch}
-            lookups={lookups}
-            deleting={deleting}
-            onEdit={onEdit}
-          />
+          <TxRow key={row.transaction.id} row={row} inSearch={inSearch} lookups={lookups} onEdit={onEdit} />
         ))}
       </ul>
     </div>
@@ -280,9 +209,9 @@ interface MonthListProps {
   readonly transactions: readonly Transaction[];
   /** Qué filtro hay, para los textos ("Visa"); `null` sin filtro. */
   readonly filterLabel: string | null;
+  readonly today: LocalDate;
   readonly lookups: Lookups;
   /** `null` en modo consulta (F8b). */
-  readonly deleting: RowDelete | null;
   readonly onEdit: ((tx: Transaction) => void) | null;
 }
 
@@ -292,17 +221,22 @@ export function MonthList({
   onMonthChange,
   transactions,
   filterLabel,
+  today,
   lookups,
-  deleting,
   onEdit,
 }: MonthListProps) {
-  const view = useMemo((): MonthView | null => {
+  const data = useMemo((): { view: MonthView; dayTotals: ReadonlyMap<LocalDate, string | null> } | null => {
     try {
-      return monthView(month, transactions, snapshot.cards, snapshot.categories);
+      const view = monthView(month, transactions, snapshot.cards, snapshot.categories);
+      const dayTotals = new Map(
+        view.days.map((day) => [day.date, dayTotalText(dayTotal(day.rows, snapshot.categories))]),
+      );
+      return { view, dayTotals };
     } catch {
       return null; // desborde: se muestra "Total no disponible"
     }
   }, [month, transactions, snapshot.cards, snapshot.categories]);
+  const view = data?.view ?? null;
 
   const prev = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
@@ -310,7 +244,6 @@ export function MonthList({
   function goTo(target: YearMonth | null): void {
     if (target === null) return;
     onMonthChange(target);
-    deleting?.reset();
   }
 
   const label = formatMonthLabel(month);
@@ -362,9 +295,10 @@ export function MonthList({
             <DayBlock
               key={day.date}
               date={day.date}
+              today={today}
               rows={day.rows}
+              total={data?.dayTotals.get(day.date) ?? null}
               lookups={lookups}
-              deleting={deleting}
               onEdit={onEdit}
             />
           ))}
@@ -377,17 +311,19 @@ export function MonthList({
                   const cardId = tx.source.kind === 'card' ? tx.source.cardId : '';
                   const cardName = lookups.cardById.get(cardId)?.name ?? 'Tarjeta desconocida';
                   return (
-                    <li className="tx-row" key={`${tx.id}:${String(charge.number)}`}>
-                      <IconBadge name="credit-card" />
-                      <div className="tx-main">
-                        <span className="tx-category">
-                          {cardName} · {chargeLabel(charge)}
-                        </span>
-                        <span className="hint">
-                          {categoryName(lookups, tx.categoryId)} · compra del {formatDayLabel(tx.date)}
-                        </span>
+                    <li className="tx-item" key={`${tx.id}:${String(charge.number)}`}>
+                      <div className="tx-row">
+                        <IconBadge name="credit-card" />
+                        <div className="tx-main">
+                          <span className="tx-category">
+                            {cardName} · {chargeLabel(charge)}
+                          </span>
+                          <span className="hint">
+                            {categoryName(lookups, tx.categoryId)} · compra del {formatDayLabel(tx.date)}
+                          </span>
+                        </div>
+                        <span className="tx-amount">{money(charge.amountMinor, tx.currency)}</span>
                       </div>
-                      <span className="tx-amount">{money(charge.amountMinor, tx.currency)}</span>
                     </li>
                   );
                 })}

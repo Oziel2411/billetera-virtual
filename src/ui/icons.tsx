@@ -195,6 +195,12 @@ const SHAPES = {
       <path d="M21 13v1a4 4 0 0 1-4 4H3" />
     </>
   ),
+  search: (
+    <>
+      <path d="m21 21-4.34-4.34" />
+      <circle cx="11" cy="11" r="8" />
+    </>
+  ),
 } as const satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof SHAPES;

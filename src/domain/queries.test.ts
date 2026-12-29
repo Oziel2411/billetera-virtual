@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupByDay, monthOf, monthTotals, monthView, parseLocalDate } from './index';
+import { dayTotal, groupByDay, monthOf, monthTotals, monthView, parseLocalDate } from './index';
 import type { Card, Category, Currency, Transaction, YearMonth } from './index';
 
 const EXPENSE: Category = { id: 'c-exp', name: 'Gasto', icon: '🛒', kind: 'expense', archived: false };
@@ -15,6 +15,13 @@ function tx(id: string, date: string, amountMinor: number, currency: Currency, c
     note: '',
     source: { kind: 'account', accountId: 'a1' },
   };
+}
+
+const card: Card = { id: 'k1', name: 'Visa', closingDay: 28, dueDay: 8, archived: false, overrides: [] };
+const cats = [EXPENSE, INCOME];
+const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
+function buy(id: string, on: string, amountMinor: number, installments: number, currency: Currency = 'ARS'): Transaction {
+  return { ...tx(id, on, amountMinor, currency, 'c-exp'), source: { kind: 'card', cardId: 'k1', installments } };
 }
 
 describe('groupByDay', () => {
@@ -63,13 +70,6 @@ describe('monthTotals', () => {
 });
 
 describe('monthView', () => {
-  const card: Card = { id: 'k1', name: 'Visa', closingDay: 28, dueDay: 8, archived: false, overrides: [] };
-  const cats = [EXPENSE, INCOME];
-  const ym = (text: string): YearMonth => monthOf(parseLocalDate(`${text}-01`));
-  function buy(id: string, on: string, amountMinor: number, installments: number, currency: Currency = 'ARS'): Transaction {
-    return { ...tx(id, on, amountMinor, currency, 'c-exp'), source: { kind: 'card', cardId: 'k1', installments } };
-  }
-
   it('un movimiento con cuenta suma en el mes de su fecha', () => {
     const view = monthView(ym('2026-12'), [tx('1', '2026-12-05', 1000, 'ARS', 'c-exp'), tx('2', '2026-11-05', 50, 'ARS', 'c-exp')], [], cats);
     expect(view.days.map((d) => d.date)).toEqual(['2026-12-05']);
@@ -132,5 +132,101 @@ describe('monthView', () => {
     expect(view.totals.unclassified).toBe(1);
     expect(view.totals.expense).toEqual({ ARS: 30, USD: 20 });
     expect(view.hasUsd).toBe(true);
+  });
+});
+
+describe('dayTotal', () => {
+  function dayRows(txs: readonly Transaction[], date: string, cards: readonly Card[] = [card]) {
+    const view = monthView(ym(date.slice(0, 7)), txs, cards, cats);
+    return view.days.find((day) => day.date === date)?.rows ?? [];
+  }
+
+  it('con cuenta suma los gastos del día y no los ingresos', () => {
+    const rows = dayRows(
+      [
+        tx('1', '2026-12-05', 1000, 'ARS', 'c-exp'),
+        tx('2', '2026-12-05', 500, 'ARS', 'c-exp'),
+        tx('3', '2026-12-05', 7000, 'ARS', 'c-inc'),
+      ],
+      '2026-12-05',
+    );
+    expect(dayTotal(rows, cats)).toEqual({ ARS: 1500, USD: 0 });
+  });
+
+  it('una compra con tarjeta que cae en otro resumen no suma ese día', () => {
+    const rows = dayRows([buy('t', '2026-12-30', 400, 1)], '2026-12-30');
+    expect(rows).toHaveLength(1);
+    expect(dayTotal(rows, cats)).toEqual({ ARS: 0, USD: 0 });
+  });
+
+  it('en cuotas suma solo la del mes, no el total', () => {
+    const rows = dayRows([buy('t', '2026-12-10', 10_000_000, 3)], '2026-12-10');
+    expect(dayTotal(rows, cats)).toEqual({ ARS: 3_333_334, USD: 0 });
+  });
+
+  it('separa pesos y dólares', () => {
+    const rows = dayRows(
+      [tx('1', '2026-12-05', 1000, 'ARS', 'c-exp'), tx('2', '2026-12-05', 20, 'USD', 'c-exp')],
+      '2026-12-05',
+    );
+    expect(dayTotal(rows, cats)).toEqual({ ARS: 1000, USD: 20 });
+  });
+
+  it('una tarjeta inexistente suma entera y una categoría inexistente no suma', () => {
+    const rows = dayRows(
+      [buy('t', '2026-12-10', 900, 3), tx('x', '2026-12-10', 50, 'ARS', 'nope')],
+      '2026-12-10',
+      [],
+    );
+    expect(rows).toHaveLength(2);
+    expect(dayTotal(rows, cats)).toEqual({ ARS: 900, USD: 0 });
+  });
+
+  it('los días más los cargos de otros meses dan el total del mes', () => {
+    const view = monthView(
+      ym('2026-12'),
+      [
+        tx('cuenta', '2026-12-01', 1000, 'ARS', 'c-exp'),
+        buy('antes', '2026-12-20', 2000, 1),
+        buy('despues', '2026-12-30', 400, 1),
+        buy('cuotas', '2026-11-10', 3000, 3),
+        tx('usd', '2026-12-20', 30, 'USD', 'c-exp'),
+        buy('usd-viejo', '2026-11-05', 900, 3, 'USD'),
+        tx('sueldo', '2026-12-01', 9999, 'ARS', 'c-inc'),
+      ],
+      [card],
+      cats,
+    );
+    expect(view.otherCharges.length).toBeGreaterThan(0);
+    const sum = { ARS: 0, USD: 0 };
+    for (const day of view.days) {
+      const total = dayTotal(day.rows, cats);
+      sum.ARS += total.ARS;
+      sum.USD += total.USD;
+    }
+    for (const charge of view.otherCharges) {
+      if (charge.transaction.categoryId === EXPENSE.id) sum[charge.transaction.currency] += charge.amountMinor;
+    }
+    expect(sum).toEqual(view.totals.expense);
+  });
+
+  it('lanza RangeError si desborda', () => {
+    // Sin categorías, monthView no suma nada: así el que desborda es dayTotal.
+    const view = monthView(
+      ym('2026-12'),
+      [
+        tx('1', '2026-12-05', Number.MAX_SAFE_INTEGER, 'ARS', 'c-exp'),
+        tx('2', '2026-12-05', Number.MAX_SAFE_INTEGER, 'ARS', 'c-exp'),
+      ],
+      [],
+      [],
+    );
+    const rows = view.days[0]?.rows ?? [];
+    expect(rows).toHaveLength(2);
+    expect(() => dayTotal(rows, cats)).toThrow(RangeError);
+  });
+
+  it('sin filas da ceros', () => {
+    expect(dayTotal([], cats)).toEqual({ ARS: 0, USD: 0 });
   });
 });

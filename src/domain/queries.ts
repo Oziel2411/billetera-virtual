@@ -160,3 +160,20 @@ export function monthView(
     isEmpty: days.length === 0 && otherCharges.length === 0,
   };
 }
+
+/**
+ * Los gastos de un día en vista *flujo*, por moneda: con cuenta (o con una tarjeta inexistente) suma el
+ * movimiento entero; con tarjeta suma solo los cargos de este mes. Los ingresos y lo que no tiene una
+ * categoría válida no suman. Es para las filas de `monthView`: las de `searchHistory` traen `thisMonth` vacío.
+ * Puede lanzar RangeError si desborda.
+ */
+export function dayTotal(rows: readonly MonthRow[], categories: readonly Category[]): Record<Currency, number> {
+  const kindById = new Map<string, CategoryKind>(categories.map((c) => [c.id, c.kind]));
+  const items: Money[] = [];
+  for (const { transaction, charges, thisMonth } of rows) {
+    if (kindById.get(transaction.categoryId) !== 'expense') continue;
+    const amounts = charges.length === 0 ? [transaction.amountMinor] : thisMonth.map((charge) => charge.amountMinor);
+    for (const amountMinor of amounts) items.push({ amountMinor, currency: transaction.currency });
+  }
+  return totalsByCurrency(items);
+}
