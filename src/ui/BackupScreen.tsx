@@ -154,7 +154,7 @@ function ExportPanel() {
 
 interface BackupScreenProps {
   readonly snapshot: VaultSnapshot;
-  /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
+  /** Sin él no se pinta «Volver»: el encabezado de la app (R6b) cumple esa función. */
   readonly onBack?: () => void;
 }
 

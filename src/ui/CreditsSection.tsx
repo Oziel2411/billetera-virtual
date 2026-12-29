@@ -314,7 +314,7 @@ export function CreditForm({ snapshot, store, initial, importKey, submitLabel = 
       {duplicates.length > 0 && (
         <p className="warning credit-warning">
           Ya tenés un gasto de {money(duplicates[0]?.amountMinor ?? 0, currency)} del {formatDayLabel(duplicates[0]?.date ?? today)}.
-          Si es esta compra, borralo en el Historial: si no, se cuenta dos veces.
+          Si es esta compra, borralo en Movimientos: si no, se cuenta dos veces.
         </p>
       )}
       {error !== null && (
@@ -606,7 +606,7 @@ function CreditPanel({ credit, snapshot, store, runner }: CreditPanelProps) {
   function installmentRow(item: CreditInstallment, compact: boolean) {
     const saving = item.payment?.kind === 'transaction' ? paidSaving(credit, item.payment.transactionId, snapshot.transactions) : null;
     const unpaidConfirm = item.payment === undefined && compareDates(item.due, today) <= 0;
-    // La fecha del gasto vinculado, por si se editó en el Historial después de pagar.
+    // La fecha del gasto vinculado, por si se editó en Movimientos después de pagar.
     const payment = item.payment;
     const paidTx = payment?.kind === 'transaction' ? snapshot.transactions.find((tx) => tx.id === payment.transactionId) : undefined;
     const shown: CreditInstallment =

@@ -314,7 +314,7 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
   if (editing !== null && store !== null) {
     const paid = paidPeriodsOf(editing, snapshot.cards, snapshot.cardPayments);
     return (
-      <main className="history-screen">
+      <main className="history-screen movement-editor">
         <header className="home-header">
           <button
             type="button"
@@ -362,7 +362,7 @@ export function HistoryScreen({ snapshot, store, initialMonth }: HistoryScreenPr
 
   return (
     <main className="history-screen">
-      <h1 className="visually-hidden">Historial</h1>
+      <h1 className="visually-hidden">Movimientos</h1>
       <div className="history-filters" role="search">
         <div className="filter-bar">
           <button

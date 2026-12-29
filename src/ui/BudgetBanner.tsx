@@ -10,7 +10,7 @@ interface BudgetBannerProps {
 }
 
 /**
- * El aviso de arriba de Cargar (docs/PLAN-F10.md, decisión 9): solo si en el mes actual hay algún
+ * El aviso de arriba de Inicio (docs/PLAN-F10.md, decisión 9): solo si en el mes actual hay algún
  * presupuesto cerca del tope o pasado. Se calcula en cada render: no escribe nada.
  */
 export function BudgetBanner({ snapshot, onOpen }: BudgetBannerProps) {
@@ -33,7 +33,7 @@ export function BudgetBanner({ snapshot, onOpen }: BudgetBannerProps) {
         <Icon name="triangle-alert" />
         <span>{text}</span>
       </p>
-      <button type="button" onClick={onOpen}>
+      <button type="button" className="secondary" onClick={onOpen}>
         Ver
       </button>
     </div>

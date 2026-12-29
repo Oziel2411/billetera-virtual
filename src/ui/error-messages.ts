@@ -435,7 +435,7 @@ export function importBatchErrorMessage(error: unknown): string {
 /** "Volver a pendientes". */
 export function unmarkErrorMessage(error: unknown): string {
   if (error instanceof ValidationError && error.code === 'in-use') {
-    return 'Esa fila creó un movimiento: para volver a importarla, borrá el movimiento desde el Historial.';
+    return 'Esa fila creó un movimiento: para volver a importarla, borralo desde Movimientos.';
   }
   if (error instanceof ValidationError && error.code === 'not-found') return 'Esa fila ya no estaba marcada.';
   return 'No se pudo cambiar. Probá de nuevo.';

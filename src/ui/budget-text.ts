@@ -57,7 +57,7 @@ export function monthName(month: YearMonth): string {
 }
 
 /**
- * El aviso de arriba de Cargar (decisión 9): "Presupuestos de diciembre: 1 llegó al tope y 2 están cerca".
+ * El aviso de arriba de Inicio (decisión 9): "Presupuestos de diciembre: 1 llegó al tope y 2 están cerca".
  * `null` si no hay nada cerca ni pasado.
  */
 export function bannerText(lines: readonly BudgetLine[], month: YearMonth): string | null {

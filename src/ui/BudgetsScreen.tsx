@@ -14,7 +14,8 @@ import {
   shiftMonth,
   todayIn,
 } from '../domain';
-import type { Budget, BudgetLevel, BudgetLine, BudgetScope, Currency, YearMonth } from '../domain';
+import type { Budget, BudgetLine, BudgetScope, Currency, YearMonth } from '../domain';
+import { Bar } from './Bar';
 import {
   amountsText,
   budgetMoney,
@@ -31,28 +32,10 @@ import { CategoryIcon, Icon, IconBadge } from './icons';
 interface BudgetsScreenProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
-  readonly onBack: () => void;
 }
 
 /** Una tarea del store con su mensaje de éxito. Los errores se muestran con `budgetErrorMessage`. */
 type Run = (task: () => Promise<string>) => Promise<void>;
-
-/** Barra fina con SVG: el ancho va en un atributo, porque la CSP no permite estilos inline. */
-function Bar({ percent, level }: { readonly percent: number; readonly level: BudgetLevel }) {
-  const width = Math.min(100, Math.max(0, percent));
-  return (
-    <svg
-      className={`summary-bar budget-bar budget-bar-${level}`}
-      viewBox="0 0 100 4"
-      preserveAspectRatio="none"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect className="summary-bar-track" x="0" y="0" width="100" height="4" rx="2" />
-      <rect className="summary-bar-fill" x="0" y="0" width={width} height="4" rx="2" />
-    </svg>
-  );
-}
 
 /** "Diciembre". */
 function capitalized(text: string): string {
@@ -72,8 +55,8 @@ function readAmount(text: string, setError: (message: string) => void): number |
   }
 }
 
-/** Los presupuestos por categoría (docs/PLAN-F10.md). Se abre desde Cargar, como Objetivos. */
-export function BudgetsScreen({ snapshot, store, onBack }: BudgetsScreenProps) {
+/** Los presupuestos por categoría (docs/PLAN-F10.md). Se abre desde Más, como Objetivos. */
+export function BudgetsScreen({ snapshot, store }: BudgetsScreenProps) {
   const currentMonth = monthOf(todayIn(new Date()));
   const [month, setMonth] = useState<YearMonth>(currentMonth);
   const [adding, setAdding] = useState(false);
@@ -131,9 +114,6 @@ export function BudgetsScreen({ snapshot, store, onBack }: BudgetsScreenProps) {
     <main className="budgets-screen">
       <header className="home-header">
         <h1>Presupuestos</h1>
-        <button type="button" className="secondary" onClick={onBack}>
-          Volver a Cargar
-        </button>
       </header>
 
       <div className="month-nav">
@@ -283,7 +263,7 @@ function BudgetCard({ line, snapshot, store, editable, currentMonth, busy, run, 
         <h2 className="budget-name">{label}</h2>
       </div>
       <p className="budget-amounts">{amountsText(line)}</p>
-      <Bar percent={line.percent} level={line.level} />
+      <Bar percent={line.percent} className={`budget-bar budget-bar-${line.level}`} />
       <p className={`budget-status budget-status-${line.level}`}>
         {line.level !== 'ok' && <Icon name="triangle-alert" />}
         <span>{statusText(line)}</span>

@@ -19,13 +19,13 @@ Que cada pantalla responda una sola pregunta. Hoy Cargar tiene 41 botones visibl
 |---|---|---|---|
 | 1 | Menú | Abajo: Inicio, Movim., +, Tarjetas, Más. **Reemplaza la decisión 1 de R1** (menú arriba) | Elegida con el diseño |
 | 2 | Pantalla al desbloquear | Inicio, no Cargar. Cargar queda a un toque más | Elegida con el diseño |
-| 3 | "Más" | Resumen, Objetivos, Presupuestos, Recurrentes, Importar, Backup y Ajustes | Propuesta |
-| 4 | "Te queda este mes" | Ingresos menos gastos del mes, en vista flujo (`savings` de `monthSummary`). No descuenta los resúmenes futuros. Debajo, una línea: "En enero ya tenés $ 49.800 comprometidos" (`committedAfter`) | **A confirmar** |
-| 5 | "Próximos pagos" | `upcomingDues`, con las tres primeras filas. Ver Trampa 1 | Propuesta |
+| 3 | "Más" | En tres grupos. Tu plata: Resumen, Presupuestos, Objetivos, Recurrentes. Tus datos: Importar, Backup. La app: Ajustes | Confirmada el 29/12/2026 |
+| 4 | "Te queda este mes" | Ingresos menos gastos del mes, en vista flujo (`savings` de `monthSummary`), igual que Resumen. No descuenta los resúmenes futuros. Debajo, una línea: "En enero ya tenés $ 49.800 comprometidos" (`committedAfter`) | Confirmada el 29/12/2026 |
+| 5 | "Próximos pagos" | `upcomingDues` a 30 días, la misma lista que Tarjetas: todo lo que vence dentro del aviso y, si son menos, hasta tres. Lo vencido y lo por confirmar va en el aviso de arriba. Ver Trampa 1 | Confirmada el 29/12/2026 |
 | 6 | Resumen | Sigue existiendo completo, dentro de Más. "Gastos" no lo reemplaza: no tiene medio de pago, consumo ni comparación | Propuesta |
 
 ## Trampas: donde el dibujo no alcanza
-1. **"Próximos pagos" saldría vacío con los datos del dibujo.** `DUES_HORIZON_DAYS` es 30, y del 29/12 al 3/2 hay 36 días. No cambiar la constante, porque también la usa la lista de Tarjetas: pasar `horizonDays` (cuarto parámetro) con 45 solo en Inicio. Sin vencimientos, la sección no se muestra.
+1. **El dibujo de "Próximos pagos" muestra resúmenes abiertos**, y `upcomingDues` solo devuelve los dos últimos **cerrados** con saldo (`CLOSED_STATEMENTS`): ampliar el horizonte no los trae. Se usa el mismo horizonte de 30 días, y lo que viene de tarjeta se ve en "En enero ya tenés $ X comprometidos", solo del mes siguiente (no `Committed.total`). Sin vencimientos, la sección no se muestra.
 2. **La CSP prohíbe estilos inline.** Las barras del dibujo usan `style="width"`. En la app van con el SVG `Bar` que ya existe, duplicado en `SummaryScreen` y `BudgetsScreen`: extraerlo a `src/ui/Bar.tsx`.
 3. **Dólares.** El dibujo es solo en pesos. Si `hasUsd`, va una segunda línea más chica con su propio saldo. Nunca sumar monedas.
 4. **Mes sin ingresos.** La barra divide por cero: ocultarla y mostrar "Gastaste $ X". Con saldo negativo, el texto pasa a "Te pasaste por $ X" y la barra queda llena.
@@ -42,7 +42,7 @@ Cada etapa va en su rama y se prueba en el iPhone antes de seguir. Un push a `ma
 
 | Etapa | Qué | Archivos | Listo cuando |
 |---|---|---|---|
-| **R6a** Movimientos | Fila sin botones; tocarla abre el editor, y Borrar pasa ahí con su confirmación en dos pasos. Filtros plegados. Total por día | `MonthList`, `HistoryScreen`, `styles.css` | Editar, borrar una compra en cuotas y buscar funcionan; la consulta no abre el editor |
+| **R6a** Movimientos | Fila sin botones; tocarla abre el editor, y Borrar pasa ahí con su confirmación en dos pasos. Filtros plegados. Total por día | `MonthList`, `HistoryScreen`, `styles.css` | Editar, borrar una compra en cuotas y buscar funcionan; la consulta no abre el editor. **Publicada el 29/12/2026.** |
 | **R6b** Menú e Inicio | `BottomNav`, `StartScreen`, `MoreScreen`, `Bar`. `HomeScreen` queda como armazón | `HomeScreen`, nuevos, `styles.css`, `icons` | Se llega a todos los módulos; se cumplen las trampas 1, 3, 4, 10 y 11 |
 | **R6c** Cargar | Monto, 7 categorías y Todas, filas plegadas, Guardar abajo | `QuickEntry`, `styles.css` | Gasto en efectivo en 3 toques más el monto; tarjeta en cuotas, dólares y Mercado Crédito siguen andando; editar también |
 | **R6d** Gastos | Pantalla nueva desde "Ver en qué se fue" | `SpendingScreen`, `Bar` | Los totales coinciden con Resumen en flujo |
@@ -60,7 +60,7 @@ Funciones puras, fuera de los componentes:
 `npm run typecheck`, `npm run lint`, `npm test` y `npm run build`. Después, a mano a 320, 375 y 390px, y en el iPhone con la app instalada y el teclado abierto.
 
 ## Falta dibujar
-Tarjetas, Más y Cargar con tarjeta en cuotas. Hace falta antes de R6b (Más) y R6c (cuotas). Tarjetas no cambia en R6.
+Tarjetas y Cargar con tarjeta en cuotas. Hace falta antes de R6c (cuotas). Tarjetas no cambia en R6.
 
 ## Prompt para Claude Code (R6a)
 ```

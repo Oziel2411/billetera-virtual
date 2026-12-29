@@ -25,6 +25,7 @@ import type {
   SummaryView,
   YearMonth,
 } from '../domain';
+import { Bar } from './Bar';
 import { CategoryIcon, Icon, IconBadge } from './icons';
 import { useLookups } from './MonthList';
 import type { Lookups } from './MonthList';
@@ -33,6 +34,8 @@ interface SummaryScreenProps {
   readonly snapshot: VaultSnapshot;
   /** El mes en que abre. Por defecto, el de hoy; en la consulta, el del backup (F8b, decisión 6). */
   readonly initialMonth?: YearMonth;
+  /** Con `true` el título se ve; en la consulta no, porque ya está la pestaña. */
+  readonly showHeading?: boolean;
 }
 
 /** Meses de deuda futura que se ven sin tocar "Ver los N meses". */
@@ -99,17 +102,6 @@ function chargesText(month: CommittedMonth): string {
   if (month.installments > 0) parts.push(month.installments === 1 ? '1 cuota' : `${String(month.installments)} cuotas`);
   if (month.singles > 0) parts.push(month.singles === 1 ? '1 compra' : `${String(month.singles)} compras`);
   return parts.join(' y ');
-}
-
-/** Barra fina con SVG: el ancho va en un atributo, porque la CSP no permite estilos inline. */
-function Bar({ percent }: { readonly percent: number | null }) {
-  const width = percent === null || !Number.isFinite(percent) ? 0 : Math.min(100, Math.max(0, percent));
-  return (
-    <svg className="summary-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <rect className="summary-bar-track" x="0" y="0" width="100" height="4" rx="2" />
-      <rect className="summary-bar-fill" x="0" y="0" width={width} height="4" rx="2" />
-    </svg>
-  );
 }
 
 function sourceName(key: SourceKey, lookups: Lookups): string {
@@ -331,7 +323,7 @@ interface Comparison {
   readonly result: MonthComparison;
 }
 
-export function SummaryScreen({ snapshot, initialMonth }: SummaryScreenProps) {
+export function SummaryScreen({ snapshot, initialMonth, showHeading = false }: SummaryScreenProps) {
   const currentMonth = monthOf(todayIn(new Date()));
   const [month, setMonth] = useState<YearMonth>(initialMonth ?? currentMonth);
   const [view, setView] = useState<SummaryView>('flow');
@@ -375,7 +367,13 @@ export function SummaryScreen({ snapshot, initialMonth }: SummaryScreenProps) {
 
   return (
     <main className="summary-screen">
-      <h1 className="visually-hidden">Resumen</h1>
+      {showHeading ? (
+        <header className="home-header">
+          <h1>Resumen</h1>
+        </header>
+      ) : (
+        <h1 className="visually-hidden">Resumen</h1>
+      )}
       <div className="month-nav">
         <button
           type="button"

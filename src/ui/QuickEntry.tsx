@@ -400,7 +400,7 @@ export function QuickEntry({ snapshot, store, mode = CREATE }: QuickEntryProps) 
       {creditMode && creditDuplicates.length > 0 && (
         <p className="warning credit-warning">
           Ya tenés un gasto de {formatMoney({ amountMinor: creditDuplicates[0]?.amountMinor ?? 0, currency: 'ARS' })} del{' '}
-          {formatDayLabel(creditDuplicates[0]?.date ?? todayIn(new Date()))}. Si es esta compra, borralo en el Historial: si no,
+          {formatDayLabel(creditDuplicates[0]?.date ?? todayIn(new Date()))}. Si es esta compra, borralo en Movimientos: si no,
           se cuenta dos veces.
         </p>
       )}

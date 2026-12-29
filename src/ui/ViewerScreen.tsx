@@ -15,7 +15,7 @@ type ViewerModule = 'history' | 'summary' | 'cards';
  * nueva no aparece acá hasta que se agregue a propósito, aceptando `store: null`.
  */
 const VIEWER_MODULES: readonly { readonly id: ViewerModule; readonly label: string; readonly icon: IconName }[] = [
-  { id: 'history', label: 'Historial', icon: 'list' },
+  { id: 'history', label: 'Movimientos', icon: 'list' },
   { id: 'summary', label: 'Resumen', icon: 'chart-pie' },
   { id: 'cards', label: 'Tarjetas', icon: 'credit-card' },
 ];

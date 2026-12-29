@@ -11,6 +11,7 @@ import {
   todayIn,
 } from '../domain';
 import type { Currency, Goal, GoalInput, GoalMovementKind, GoalProgress, LocalDate } from '../domain';
+import { Bar } from './Bar';
 import { draftErrorMessage, goalErrorMessage } from './error-messages';
 import {
   amountsText,
@@ -28,7 +29,6 @@ import { MONTH_OPTIONS } from './recurring-text';
 interface GoalsScreenProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
-  readonly onBack: () => void;
 }
 
 /** Una tarea del store con su mensaje de éxito. Los errores se muestran con `goalErrorMessage`. */
@@ -44,19 +44,8 @@ function safeProgress(goal: Goal, today: LocalDate): GoalProgress | null {
   }
 }
 
-/** Barra fina con SVG: el ancho va en un atributo, porque la CSP no permite estilos inline. */
-function Bar({ percent }: { readonly percent: number }) {
-  const width = Math.min(100, Math.max(0, percent));
-  return (
-    <svg className="summary-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-      <rect className="summary-bar-track" x="0" y="0" width="100" height="4" rx="2" />
-      <rect className="summary-bar-fill" x="0" y="0" width={width} height="4" rx="2" />
-    </svg>
-  );
-}
-
-/** Los objetivos de ahorro (docs/PLAN-F6.md). Se abre desde Cargar, como Recurrentes. */
-export function GoalsScreen({ snapshot, store, onBack }: GoalsScreenProps) {
+/** Los objetivos de ahorro (docs/PLAN-F6.md). Se abre desde Más, como Recurrentes. */
+export function GoalsScreen({ snapshot, store }: GoalsScreenProps) {
   const [editing, setEditing] = useState<string | null>(null); // 'new' o el id del objetivo
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -117,9 +106,6 @@ export function GoalsScreen({ snapshot, store, onBack }: GoalsScreenProps) {
     <main className="goals-screen">
       <header className="home-header">
         <h1>Objetivos</h1>
-        <button type="button" className="secondary" onClick={onBack}>
-          Volver a Cargar
-        </button>
       </header>
       <p className="hint">Los aportes no son gastos: no cambian el Resumen.</p>
       {totals !== null && <p className="goal-totals">{totals}</p>}

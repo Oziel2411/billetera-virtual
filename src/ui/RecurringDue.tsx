@@ -158,7 +158,7 @@ export function RecurringDue({ snapshot, store }: RecurringDueProps) {
                     />
                   </label>
                   <div className="card-actions">
-                    <button type="button" disabled={busy} onClick={() => { confirm(item, true); }}>
+                    <button type="button" className="secondary emphasis" disabled={busy} onClick={() => { confirm(item, true); }}>
                       Guardar
                     </button>
                     <button type="button" className="secondary" disabled={busy} onClick={() => { setEditingId(null); }}>
@@ -168,7 +168,7 @@ export function RecurringDue({ snapshot, store }: RecurringDueProps) {
                 </div>
               ) : (
                 <div className="card-actions">
-                  <button type="button" disabled={busy || blocked !== null} onClick={() => { confirm(item, false); }}>
+                  <button type="button" className="secondary emphasis" disabled={busy || blocked !== null} onClick={() => { confirm(item, false); }}>
                     Confirmar
                   </button>
                   <button type="button" className="secondary" disabled={busy || blocked !== null} onClick={() => { openCustom(item); }}>

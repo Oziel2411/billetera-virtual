@@ -195,6 +195,27 @@ const SHAPES = {
       <path d="M21 13v1a4 4 0 0 1-4 4H3" />
     </>
   ),
+  // R6b: Más, Objetivos y Cerrar.
+  ellipsis: (
+    <>
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+      <circle cx="5" cy="12" r="1" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="2" />
+    </>
+  ),
+  x: (
+    <>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </>
+  ),
   search: (
     <>
       <path d="m21 21-4.34-4.34" />

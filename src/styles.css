@@ -58,6 +58,7 @@
   --radius-field: 12px;
   --radius-pill: 9999px;
   --touch: 44px;
+  --nav-height: 4.25rem;
   --elevation-0: 0 1px 1px rgba(6, 4, 20, 0.3);
   --elevation-1: 0 1px 2px rgba(6, 4, 20, 0.35), 0 2px 6px rgba(6, 4, 20, 0.3);
   --elevation-2: 0 2px 4px rgba(6, 4, 20, 0.35), 0 10px 20px -6px rgba(6, 4, 20, 0.6);
@@ -141,6 +142,7 @@ button.secondary {
 
 .update-prompt {
   position: fixed;
+  z-index: 2;
   inset: auto 1rem 1rem 1rem;
   max-width: 32rem;
   margin: 0 auto;
@@ -1548,15 +1550,6 @@ button.secondary.danger {
   }
 }
 
-.app-bar-actions .icon-button[aria-current='page'] {
-  background: var(--field);
-  border-color: transparent;
-}
-
-.app-bar-actions .icon-button[aria-current='page'] .icon {
-  color: var(--accent);
-}
-
 .import-screen > .status,
 .import-screen > .error {
   margin: 1rem 0 0;
@@ -1643,11 +1636,12 @@ button.secondary.danger {
   gap: 0.75rem;
 }
 
+/* Arriba del menú de abajo: Importar siempre se ve con él. */
 .import-save {
   position: sticky;
-  bottom: 0;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom));
   margin-top: 1rem;
-  padding: 0.75rem 0 calc(0.75rem + env(safe-area-inset-bottom));
+  padding: 0.75rem 0;
   background: var(--bg-bottom);
 }
 
@@ -1729,7 +1723,6 @@ button.secondary.danger {
   min-width: 0;
 }
 
-.recurring-open,
 .recurring-new {
   width: 100%;
   margin-top: 1rem;
@@ -1814,19 +1807,6 @@ button.secondary.danger {
 }
 
 /* F6: objetivos de ahorro (docs/PLAN-F6.md) */
-.home-extras {
-  display: flex;
-  gap: 0.5rem;
-  margin-top: 1rem;
-}
-
-.home-extras > button {
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-  margin-top: 0;
-}
-
 .goal-new {
   width: 100%;
   margin-top: 1rem;
@@ -1923,14 +1903,6 @@ button.secondary.danger {
 }
 
 /* F10: presupuestos (docs/PLAN-F10.md) */
-.home-extras {
-  flex-wrap: wrap;
-}
-
-.home-extras > button {
-  flex-basis: 7rem;
-}
-
 .budget-new {
   width: 100%;
   margin-top: 1rem;
@@ -2428,4 +2400,307 @@ button.due-row {
 .credit-form .check input {
   flex: none;
   width: 1.25rem;
+}
+
+/* R6b: menú abajo, Inicio y Más (docs/PLAN-R6.md). Los botones que no se elevan repiten
+   :not(:disabled) para ganarle a las reglas generales de hover y active. */
+
+/* El safe-area de abajo ya lo suma body: acá va solo el alto del menú. */
+.app-shell.with-nav {
+  padding-bottom: var(--nav-height);
+}
+
+/* Un fixed no hereda el padding de body: los safe-area van acá. */
+.bottom-nav {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 1;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg-bottom);
+  border-top: 1px solid var(--hairline);
+}
+
+.bottom-nav-items {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  height: var(--nav-height);
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+.bottom-nav .bottom-nav-tab {
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--touch);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.bottom-nav .bottom-nav-tab[aria-current] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.bottom-nav .bottom-nav-tab:not(:disabled):hover,
+.bottom-nav .bottom-nav-tab:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+}
+
+.bottom-nav .bottom-nav-add {
+  justify-self: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.bottom-nav-add .icon {
+  width: 1.625rem;
+  height: 1.625rem;
+}
+
+/* Editando un movimiento no hay menú: se sale guardando o con Cancelar. */
+.app-shell:has(.movement-editor) .bottom-nav {
+  display: none;
+}
+
+/* Con el teclado abierto tampoco: en iOS un fixed puede subir con el teclado y tapar Guardar. */
+@media (pointer: coarse) {
+  .app-shell:has(input:is([type='text'], [type='search'], [type='password']):focus, textarea:focus) .bottom-nav {
+    display: none;
+  }
+}
+
+body:has(.bottom-nav) .update-prompt {
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom) + 0.5rem);
+}
+
+button.secondary.emphasis {
+  color: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+/* Encabezado de la app desbloqueada: la consulta queda como estaba. */
+.app-shell .app-name {
+  min-width: 0;
+  font-size: 1.25rem;
+}
+
+.app-shell .app-bar-actions {
+  margin-left: auto;
+}
+
+.app-shell .app-bar-actions button.secondary.icon-button {
+  width: var(--touch);
+  height: var(--touch);
+  border: 0;
+  color: var(--text-secondary);
+}
+
+.app-shell .app-bar button.secondary.app-back {
+  gap: 0.25rem;
+  padding: 0 0.5rem 0 0;
+  border: 0;
+}
+
+.app-shell .app-bar button.secondary:not(:disabled):hover,
+.app-shell .app-bar button.secondary:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+}
+
+.section-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.start-balance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.start-balance p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.start-balance .link-button {
+  justify-self: start;
+  padding-left: 0;
+}
+
+.start-label {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.start-amount {
+  font-size: clamp(2.25rem, 1.6rem + 5vw, 2.875rem);
+  font-weight: 300;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.start-cents {
+  color: var(--text-secondary);
+  font-size: 0.5em;
+}
+
+.start-bar {
+  height: 6px;
+  margin: 0.5rem 0 0.15rem;
+}
+
+.start-bar .summary-bar-fill {
+  fill: var(--text);
+}
+
+.start-figures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.start-other {
+  font-size: 0.95rem;
+}
+
+.start-section {
+  margin-top: 1.5rem;
+}
+
+.start-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.start-heading .link-button {
+  flex: none;
+  padding-right: 0;
+}
+
+.start-list,
+.more-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* El nombre corta en varias líneas; el monto conserva su tamaño. */
+.start-payment {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.5rem 0;
+}
+
+.start-payment + .start-payment,
+.more-list li + li {
+  border-top: 1px solid var(--hairline);
+}
+
+.start-payment-main {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.start-payment-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.start-due-soon {
+  color: var(--warning);
+}
+
+.start-backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+  margin: 1.5rem 0 0;
+}
+
+.start-backup .link-button {
+  padding: 0;
+}
+
+/* Los avisos, juntos y sin aire de más: que el saldo quede arriba. */
+.start-screen > .warning {
+  margin: 0 0 0.75rem;
+}
+
+/* El estado vacío no ocupa lugar; sigue en el DOM porque es aria-live. */
+.recurring-due .status {
+  min-height: 0;
+}
+
+.more-screen section + section {
+  margin-top: 1.5rem;
+}
+
+.more-list .more-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-content: stretch;
+  align-items: center;
+  gap: 0.875rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.5rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 400;
+  text-align: left;
+}
+
+.more-list .more-row:not(:disabled):hover,
+.more-list .more-row:not(:disabled):active {
+  transform: none;
+  box-shadow: none;
+  background: var(--surface);
+}
+
+.more-row .icon {
+  color: var(--text-secondary);
+}
+
+.more-text {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 48rem) {
+  .start-screen,
+  .more-screen {
+    max-width: 40rem;
+  }
 }

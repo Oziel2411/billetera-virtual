@@ -81,7 +81,7 @@ describe('textos de una tarjeta', () => {
   });
 });
 
-describe('el aviso de arriba de Cargar', () => {
+describe('el aviso de arriba de Inicio', () => {
   it('nada cerca ni pasado: null', () => {
     expect(bannerText([line(1, 10)], DEC)).toBeNull();
     expect(bannerText([], DEC)).toBeNull();

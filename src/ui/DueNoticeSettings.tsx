@@ -32,7 +32,7 @@ export function DueNoticeSettings({ snapshot, store }: DueNoticeSettingsProps) {
     <section className="settings-card" aria-labelledby="settings-dues">
       <h2 id="settings-dues">Avisos de vencimiento</h2>
       <p className="hint" id="settings-dues-hint">
-        ¿Cuántos días antes querés que te avise? El aviso aparece arriba de Cargar.
+        ¿Cuántos días antes querés que te avise? En Inicio, lo que vence en ese plazo aparece resaltado en Próximos pagos.
       </p>
       <div className="due-options" role="group" aria-labelledby="settings-dues" aria-describedby="settings-dues-hint">
         {DUE_NOTICE_OPTIONS.map((days) => (

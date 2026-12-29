@@ -19,11 +19,10 @@ import { MONTH_OPTIONS, blockedReason, money, scheduleText, sourceName } from '.
 interface RecurringScreenProps {
   readonly snapshot: VaultSnapshot;
   readonly store: VaultStore;
-  readonly onBack: () => void;
 }
 
-/** La lista de reglas y su formulario (docs/PLAN-F5.md, decisiones 6 y 7). Se abre desde Cargar. */
-export function RecurringScreen({ snapshot, store, onBack }: RecurringScreenProps) {
+/** La lista de reglas y su formulario (docs/PLAN-F5.md, decisiones 6 y 7). Se abre desde Más. */
+export function RecurringScreen({ snapshot, store }: RecurringScreenProps) {
   const [editing, setEditing] = useState<string | null>(null); // 'new' o el id de la regla
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -64,12 +63,9 @@ export function RecurringScreen({ snapshot, store, onBack }: RecurringScreenProp
     <main className="recurring-screen">
       <header className="home-header">
         <h1>Recurrentes</h1>
-        <button type="button" className="secondary" onClick={onBack}>
-          Volver a Cargar
-        </button>
       </header>
       <p className="hint">
-        Cuando vence cada período, aparece arriba en Cargar para que lo confirmes. Nada se carga solo.
+        Cuando vence cada período, aparece arriba en Inicio para que lo confirmes. Nada se carga solo.
       </p>
       <p className="status" aria-live="polite">
         {status}

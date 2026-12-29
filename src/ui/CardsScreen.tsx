@@ -83,12 +83,14 @@ interface CardsScreenProps {
   readonly snapshot: VaultSnapshot;
   /** `null` en modo consulta (F8b): sin Nueva tarjeta, sin editar y sin pagos. */
   readonly store: VaultStore | null;
-  /** Sin él no se pinta «Volver»: el menú de arriba (R1) cumple esa función. */
+  /** Sin él no se pinta «Volver»: el encabezado de la app (R6b) cumple esa función. */
   readonly onBack?: () => void;
   /** Abre Recurrentes desde un vencimiento (F11). */
   readonly onOpenRecurring?: () => void;
   /** Abre Importar para agregar una tarjeta con su resumen (R5). */
   readonly onOpenImport?: () => void;
+  /** `false` cuando el título ya está en el encabezado de la app. */
+  readonly showHeading?: boolean;
 }
 
 /** Un día de 1 o 2 dígitos; cualquier otra cosa da NaN y el dominio responde `invalid-day`. */
@@ -1033,26 +1035,31 @@ function NewCardForm({ store, guard }: { readonly store: VaultStore; readonly gu
   );
 }
 
-export function CardsScreen({ snapshot, store, onBack, onOpenRecurring, onOpenImport }: CardsScreenProps) {
+export function CardsScreen({ snapshot, store, onBack, onOpenRecurring, onOpenImport, showHeading = true }: CardsScreenProps) {
   const guard = useGuardedRun();
   const cards = useMemo(() => orderCards(snapshot.cards), [snapshot.cards]);
 
   return (
     <main className="cards-screen">
-      <header className="home-header">
-        {onBack !== undefined && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              onBack();
-            }}
-          >
-            <Icon name="chevron-left" /> Volver
-          </button>
-        )}
-        <h1>Tarjetas y créditos</h1>
-      </header>
+      {/* Sin título a la vista tampoco va el <header>: vacío, ocuparía una fila de la grilla. */}
+      {onBack === undefined && !showHeading ? (
+        <h1 className="visually-hidden">Tarjetas y créditos</h1>
+      ) : (
+        <header className="home-header">
+          {onBack !== undefined && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                onBack();
+              }}
+            >
+              <Icon name="chevron-left" /> Volver
+            </button>
+          )}
+          <h1 className={showHeading ? undefined : 'visually-hidden'}>Tarjetas y créditos</h1>
+        </header>
+      )}
       <DuesList snapshot={snapshot} interactive={store !== null} onOpenRecurring={onOpenRecurring} />
       {cards.length === 0 && <p className="hint">Todavía no cargaste ninguna tarjeta.</p>}
       {cards.map((card) => (

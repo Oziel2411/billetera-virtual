@@ -292,7 +292,7 @@ describe('F9: importar de Mercado Pago', () => {
   });
 
   it('volver a pendientes: in-use explica cómo deshacer una fila importada', () => {
-    expect(unmarkErrorMessage(new ValidationError('in-use'))).toContain('borrá el movimiento');
+    expect(unmarkErrorMessage(new ValidationError('in-use'))).toContain('borralo desde Movimientos');
     expect(unmarkErrorMessage(new ValidationError('not-found'))).toBe('Esa fila ya no estaba marcada.');
     expect(unmarkErrorMessage(new Error('x'))).toBe('No se pudo cambiar. Probá de nuevo.');
   });
